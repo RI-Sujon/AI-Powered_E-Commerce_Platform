@@ -1,7 +1,7 @@
 name: AWS deploy
 
 # Pushing to aws-applied only checks the code. It never touches AWS, so it can never cost money.
-# Pushing to aws-deploy builds the images and deploys the dev stack.
+# Pushing to aws-deploy builds the images once, then deploys: dev, staging, your approval, prod.
 on:
   push:
     branches: [aws-applied, aws-deploy]
@@ -26,7 +26,7 @@ jobs:
       - name: terraform fmt and validate
         run: |
           terraform fmt -check -recursive terraform-aws
-          for env in shared dev; do
+          for env in shared dev staging prod; do
             terraform -chdir=terraform-aws/environments/$env init -backend=false -input=false
             terraform -chdir=terraform-aws/environments/$env validate
           done
@@ -36,6 +36,31 @@ jobs:
           token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
           jq -rn --arg t "$token" '$t | split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | .sub'
+
+      - name: Check that all secrets are set
+        if: github.ref == 'refs/heads/aws-deploy'
+        env:
+          POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+          POSTGRES_ADMIN_PASSWORD_STAGING: ${{ secrets.POSTGRES_ADMIN_PASSWORD_STAGING }}
+          POSTGRES_ADMIN_PASSWORD_PROD: ${{ secrets.POSTGRES_ADMIN_PASSWORD_PROD }}
+          JWT_KEY_DEV: ${{ secrets.JWT_KEY_DEV }}
+          JWT_KEY_STAGING: ${{ secrets.JWT_KEY_STAGING }}
+          JWT_KEY_PROD: ${{ secrets.JWT_KEY_PROD }}
+        run: |
+          failed=0
+          for name in POSTGRES_ADMIN_PASSWORD POSTGRES_ADMIN_PASSWORD_STAGING POSTGRES_ADMIN_PASSWORD_PROD; do
+            value="${!name}"
+            if [ "${#value}" -lt 8 ] || [[ "$value" == *[/@\"\;[:space:]]* ]]; then
+              echo "::error::Secret $name is missing, too short, or has a symbol that RDS refuses"; failed=1
+            fi
+          done
+          for name in JWT_KEY_DEV JWT_KEY_STAGING JWT_KEY_PROD; do
+            value="${!name}"
+            if [ "${#value}" -lt 32 ]; then
+              echo "::error::Secret $name is missing or shorter than 32 characters"; failed=1
+            fi
+          done
+          exit $failed
 
   build:
     needs: validate
@@ -87,6 +112,79 @@ jobs:
 
       - name: Smoke test
         working-directory: terraform-aws/environments/dev
+        run: |
+          url=$(terraform output -raw web_url)
+          curl --fail --retry 10 --retry-all-errors --retry-delay 5 -sS -o /dev/null "$url/api/product/get-product-list"
+          echo "Deployed: $url"
+
+  deploy_staging:
+    needs: deploy_dev
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    concurrency: aws-staging # never two applies at the same time
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - name: terraform apply
+        working-directory: terraform-aws/environments/staging
+        env:
+          TF_VAR_postgres_admin_password: ${{ secrets.POSTGRES_ADMIN_PASSWORD_STAGING }}
+          TF_VAR_jwt_key: ${{ secrets.JWT_KEY_STAGING }}
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve -var "image_tag=$GITHUB_SHA"
+
+      - name: Smoke test
+        working-directory: terraform-aws/environments/staging
+        run: |
+          url=$(terraform output -raw web_url)
+          curl --fail --retry 10 --retry-all-errors --retry-delay 5 -sS -o /dev/null "$url/api/product/get-product-list"
+          echo "Deployed: $url"
+
+  # The pipeline stops here until you click Approve. The rule itself is in GitHub: Settings, Environments, production.
+  approve_prod:
+    needs: deploy_staging
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Approved. Deploying to prod."
+
+  deploy_prod:
+    needs: approve_prod
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    concurrency: aws-prod # never two applies at the same time
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - name: terraform apply
+        working-directory: terraform-aws/environments/prod
+        env:
+          TF_VAR_postgres_admin_password: ${{ secrets.POSTGRES_ADMIN_PASSWORD_PROD }}
+          TF_VAR_jwt_key: ${{ secrets.JWT_KEY_PROD }}
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve -var "image_tag=$GITHUB_SHA"
+
+      - name: Smoke test
+        working-directory: terraform-aws/environments/prod
         run: |
           url=$(terraform output -raw web_url)
           curl --fail --retry 10 --retry-all-errors --retry-delay 5 -sS -o /dev/null "$url/api/product/get-product-list"
