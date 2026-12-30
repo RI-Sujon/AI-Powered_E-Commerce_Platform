@@ -1,8 +1,12 @@
 # 4 — Kubernetes: local (K1–K6), then EKS
 
-> Azure version: [04-kubernetes-local-and-aks.md](../rebuild-from-scratch/04-kubernetes-local-and-aks.md). Day 5.
+> Azure version: [04-kubernetes-local-and-aks.md](../rebuild-from-scratch/04-kubernetes-local-and-aks.md). Phase 4.
 
-## Part A — Local cluster ($0)
+## Part A — Local cluster ($0, optional)
+
+**Your old local cluster ran inside Docker Desktop, so it is gone now that you use Podman.** You already finished K1 to
+K6, so you can go straight to Part B. If you want local practice again, we first need a new local cluster that works
+with Podman (for example with `kind`). That setup is not written or tested yet.
 
 **This part is the same as before.** Kubernetes does not change between clouds. Follow
 [Part A of the Azure doc](../rebuild-from-scratch/04-kubernetes-local-and-aks.md) and bring the stack up from
@@ -224,7 +228,7 @@ terraform apply        # slow, like AKS. The clock is running from here
 
 ```powershell
 aws eks update-kubeconfig --name eks-ecommerce-learning --alias eks-learning
-kubectl config current-context        # must be eks-learning, NOT docker-desktop
+kubectl config current-context        # must be eks-learning, not another cluster
 kubectl get nodes                     # 1 node, Ready
 kubectl top nodes                     # works because of the metrics-server add-on
 ```
@@ -317,7 +321,7 @@ then the StorageClass and the EBS CSI add-on.
 ### B.5 Optional: a real public address
 
 **AKS:** you skipped this to save money. **EKS:** the controller reads your K4 Ingress and creates a real AWS load
-balancer. This is the best part of the day if you have time.
+balancer. This is the best part of the phase if you have time.
 
 ```powershell
 $vpc = terraform "-chdir=terraform-aws/environments/eks-learning" output -raw vpc_id
@@ -351,7 +355,7 @@ Then run the full check in [05-teardown.md](05-teardown.md).
 
 ## Done when
 
-Part A: you brought the stack up locally without the doc.
+Part A (optional): you brought the stack up locally without the doc.
 Part B: the persistence and HPA checks passed, and `aws eks list-clusters` is empty.
 
 Next: [05-teardown.md](05-teardown.md).

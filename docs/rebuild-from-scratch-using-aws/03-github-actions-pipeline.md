@@ -1,6 +1,6 @@
 # 3 — GitHub Actions pipeline
 
-> Azure version: [03-azure-devops-pipeline.md](../rebuild-from-scratch/03-azure-devops-pipeline.md). Day 4.
+> Azure version: [03-azure-devops-pipeline.md](../rebuild-from-scratch/03-azure-devops-pipeline.md). Phase 3.
 
 ## 3.0 The pipeline in one picture
 
@@ -241,7 +241,8 @@ jobs:
           echo "Deployed: $url"
 ```
 
-The build job uses the same commands you typed on day 2. A pipeline is your own steps, run by another machine.
+The build job uses the same commands you typed in phase 2, section 2.2. It says `docker` and not `podman`, because
+GitHub's machine has Docker ready. The `|` pipe also works there, because it runs in Linux and not in PowerShell. A pipeline is your own steps, run by another machine.
 
 ## 3.6 Approvals
 
@@ -266,7 +267,7 @@ On a PC where GitHub is named `origin`, write `origin` instead of `github`.
 | `Error acquiring the state lock` | Another apply is running, or one died: `terraform force-unlock <id>` |
 | Terraform wants to change the database password | The GitHub secret and the one on your PC are different |
 
-## 3.8 End of the day, and done when
+## 3.8 Before you stop, and done when
 
 - A push to `aws-deploy` finished green, and the smoke test passed.
 - `aws ecr list-images --repository-name ecommerceapp-api` shows an image with the commit id.

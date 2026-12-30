@@ -2,7 +2,7 @@
 
 > Azure version: [06-self-test.md](../rebuild-from-scratch/06-self-test.md)
 
-Do a section the day after you study it. Say the **Azure** answer first, then the **AWS** one.
+Do a section some time after you study it, not at once. Say the **Azure** answer first, then the **AWS** one.
 
 ## A. Concepts
 
@@ -30,7 +30,7 @@ Do a section the day after you study it. Say the **Azure** answer first, then th
 1. Sign in, choose the profile, and prove which account you are using.
 2. Create a versioned state bucket.
 3. Write a `backend "s3"` block with locking.
-4. Sign Docker in to ECR, then build, tag and push the API image.
+4. Sign Podman in to ECR, then build, tag and push the API image.
 5. Write a security group rule that lets only the load balancer reach the app.
 6. Set the two secrets, run init, plan and apply in `dev`, and open the site.
 7. Show the last 10 minutes of API logs.

@@ -1,11 +1,11 @@
-# 7 — What we used on Azure, and what we use on AWS
+# What we used on Azure, and what we use on AWS
 
 A reference to keep open beside the other docs. The Azure side comes from this repo's `terraform/`,
-`azure-pipelines.yml` and `azure-pipelines-aks.yml`. The last column says which AWS doc uses it.
+`azure-pipelines.yml` and `azure-pipelines-aks.yml`. The last column is the phase that uses it.
 
 ## 1. Azure DevOps → GitHub Actions
 
-| Job to do | Azure DevOps: what we used | AWS version: what we will use | Doc |
+| Job to do | Azure DevOps: what we used | AWS version: what we will use | Phase |
 |---|---|---|---|
 | Hold the code | Azure Repos (`origin`) and GitHub (`github`) | GitHub (`github`) | 3 |
 | Describe the pipeline | `azure-pipelines.yml` | `.github/workflows/aws-deploy.yml` | 3 |
@@ -21,7 +21,7 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 
 ## 2. Account and access
 
-| Job to do | Azure | AWS | Doc |
+| Job to do | Azure | AWS | Phase |
 |---|---|---|---|
 | Account | Subscription, free trial | Project, Free plan | 0 |
 | Region | `eastus` | `ap-south-1` (Mumbai) | 0 |
@@ -33,7 +33,7 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 
 ## 3. Terraform
 
-| Job to do | Azure | AWS | Doc |
+| Job to do | Azure | AWS | Phase |
 |---|---|---|---|
 | Provider | `hashicorp/azurerm` | `hashicorp/aws` | 2 |
 | Code folder | `terraform/` | `terraform-aws/` | 2 |
@@ -42,8 +42,9 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 
 ## 4. Running the app
 
-| Job to do | Azure | AWS | Doc |
+| Job to do | Azure | AWS | Phase |
 |---|---|---|---|
+| Build images on your PC | Docker Desktop: `docker build`, `docker push` | Podman: `podman build`, `podman push` | 2 |
 | Store images | Container Registry (ACR) `ecommerceacrrabiuru` | ECR: `ecommerceapp-api` and `ecommerceapp-web` | 2 |
 | Network | Hidden inside the Container Apps environment | VPC, 2 subnets, internet gateway, route table | 2 |
 | Firewall | Postgres firewall rules | Security groups | 2 |
@@ -57,20 +58,20 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 
 ## 5. Data, secrets and AI
 
-| Job to do | Azure | AWS | Doc |
+| Job to do | Azure | AWS | Phase |
 |---|---|---|---|
-| Database | PostgreSQL Flexible Server `ecommerce-postgres-rabiuru` | RDS for PostgreSQL 16, `db.t4g.micro` | 2 |
+| Database | PostgreSQL Flexible Server `ecommerce-postgres-rabiuru` | RDS for PostgreSQL 16, `db.t3.micro` | 2 |
 | Vector search (pgvector) | Allow-list `VECTOR`, then `CREATE EXTENSION` | `CREATE EXTENSION` only | 2 |
 | App secrets | Secrets inside the Container App. Key Vault `ecommerce-kv-rabiuru` was also there | Secrets Manager | 2 |
 | Cache | Azure Cache for Redis, `ecommerce-redis-dev` | Not used. The API falls back to memory. The AWS service is ElastiCache | – |
-| AI chat | Azure OpenAI, `gpt-4.1-mini` | Amazon Bedrock. Model chosen on day 6 | day 6 |
-| AI embeddings | Azure OpenAI, `text-embedding-3-small` | Amazon Bedrock. Planned: Titan Text Embeddings V2 | day 6 |
+| AI chat | Azure OpenAI, `gpt-4.1-mini` | Amazon Bedrock. Model not chosen yet | Extra |
+| AI embeddings | Azure OpenAI, `text-embedding-3-small` | Amazon Bedrock. Planned: Titan Text Embeddings V2 | Extra |
 
 ## 6. Kubernetes
 
-| Job to do | Azure (AKS) | AWS (EKS) | Doc |
+| Job to do | Azure (AKS) | AWS (EKS) | Phase |
 |---|---|---|---|
-| Local practice | Docker Desktop, `k8s/overlays/dev` | The same, nothing changes | 4 |
+| Local practice | Docker Desktop, `k8s/overlays/dev` | Optional. It needs a new local cluster, because we use Podman now | 4 |
 | Cluster | `aks-ecommerce-learning`, free control plane | `eks-ecommerce-learning`, $0.10 an hour | 4 |
 | Node | 1 × `Standard_D2as_v4` | 1 × `m7i-flex.large` | 4 |
 | Connect | `az aks get-credentials` | `aws eks update-kubeconfig` | 4 |
@@ -82,5 +83,5 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 
 ## 7. What does not change
 
-.NET, both Dockerfiles, Docker, Terraform commands, `kubectl`, Kustomize, `k8s/base`, the EF Core migrations and
+.NET, both Dockerfiles, Terraform commands, `kubectl`, Kustomize, `k8s/base`, the EF Core migrations and
 git. Most of what you learned on Azure is here, and you can use it again as it is.

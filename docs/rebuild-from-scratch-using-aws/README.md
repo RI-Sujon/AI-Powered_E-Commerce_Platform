@@ -6,21 +6,26 @@ Kubernetes (local) → managed Kubernetes → teardown → self-test.
 
 Every step says what you did on **Azure** first, then the **AWS** version, so you learn only what is new.
 
-| # | AWS doc | Azure doc it follows | You will have, when done | Day |
-|---|---|---|---|---|
-| 0 | [00-cost-and-account-rules.md](00-cost-and-account-rules.md) | [00](../rebuild-from-scratch/00-cost-and-account-rules.md) | A plan that keeps the week free, or far under $10 | 1 |
-| 1 | [01-aws-foundation.md](01-aws-foundation.md) | [01](../rebuild-from-scratch/01-azure-foundation.md) | CLI sign-in and the Terraform state bucket | 1 |
-| 2 | [02-terraform.md](02-terraform.md) | [02](../rebuild-from-scratch/02-terraform.md) | Image registry, network, database and the app, all from Terraform | 2, 3 |
-| 3 | [03-github-actions-pipeline.md](03-github-actions-pipeline.md) | [03](../rebuild-from-scratch/03-azure-devops-pipeline.md) | A pipeline that signs in to AWS without a stored key | 4 |
-| 4 | [04-kubernetes-local-and-eks.md](04-kubernetes-local-and-eks.md) | [04](../rebuild-from-scratch/04-kubernetes-local-and-aks.md) | The stack on a local cluster, then on EKS | 5 |
-| – | AI on Amazon Bedrock, written on day 6 | [ai-integration](../ai-integration/README.md) | The AI features on AWS | 6 |
-| 5 | [05-teardown.md](05-teardown.md) | [05](../rebuild-from-scratch/05-teardown.md) | Everything deleted and checked, $0 running | every day, 7 |
-| 6 | [06-self-test.md](06-self-test.md) | [06](../rebuild-from-scratch/06-self-test.md) | Proof that you remember it | 7 |
-| 7 | [07-azure-vs-aws-services.md](07-azure-vs-aws-services.md) | new, extra file | A full list of what we used on Azure and Azure DevOps, and what replaces it | any day |
+| Phase | AWS doc | Azure doc it follows | You will have, when done |
+|---|---|---|---|
+| 0 | [00-cost-and-account-rules.md](00-cost-and-account-rules.md) | [00](../rebuild-from-scratch/00-cost-and-account-rules.md) | A plan that keeps the work free, or far under $10 |
+| 1 | [01-aws-foundation.md](01-aws-foundation.md) | [01](../rebuild-from-scratch/01-azure-foundation.md) | CLI sign-in and the Terraform state bucket |
+| 2 | [02-terraform.md](02-terraform.md) | [02](../rebuild-from-scratch/02-terraform.md) | Image registry, network, database and the app, all from Terraform |
+| 3 | [03-github-actions-pipeline.md](03-github-actions-pipeline.md) | [03](../rebuild-from-scratch/03-azure-devops-pipeline.md) | A pipeline that signs in to AWS without a stored key |
+| 4 | [04-kubernetes-local-and-eks.md](04-kubernetes-local-and-eks.md) | [04](../rebuild-from-scratch/04-kubernetes-local-and-aks.md) | The stack on a local cluster, then on EKS |
+| Extra | AI on Amazon Bedrock, after phase 4. Not written yet | [ai-integration](../ai-integration/README.md) | The AI features on AWS |
+| 5 | [05-teardown.md](05-teardown.md) | [05](../rebuild-from-scratch/05-teardown.md) | Everything deleted and checked, $0 running |
+| 6 | [06-self-test.md](06-self-test.md) | [06](../rebuild-from-scratch/06-self-test.md) | Proof that you remember it |
+
+Extra file, for any time: [azure-vs-aws-services.md](azure-vs-aws-services.md) lists everything we used on Azure and
+Azure DevOps, and what replaces it on AWS.
+
+The phase number is the same as the file number, and it matches the Azure runbook. Commit when a phase is done.
+There are no fixed days, but one rule about time stays: destroy what costs money **before you stop working**.
 
 ## Azure to AWS dictionary
 
-This is the short version. The full list is in [07-azure-vs-aws-services.md](07-azure-vs-aws-services.md).
+This is the short version. The full list is in [azure-vs-aws-services.md](azure-vs-aws-services.md).
 
 | What you used on Azure | On AWS | What is different |
 |---|---|---|
@@ -39,6 +44,7 @@ This is the short version. The full list is in [07-azure-vs-aws-services.md](07-
 | Azure DevOps | GitHub Actions | |
 | AKS | EKS | |
 | Azure OpenAI | Amazon Bedrock | |
+| Docker Desktop on your PC | Podman | Same commands. Not an AWS change, only a new tool on your PC |
 
 ## How to use this so it sticks
 
@@ -49,7 +55,7 @@ Use the same loop as on Azure:
 3. **Type the code and commands.** Do not paste what you have not typed once.
 4. **Run it.** When something fails, read the error before you look anything up. Write the error and the
    fix in the "My notes" part at the end of each doc.
-5. **Next day, redo one step without the doc** (see doc 6).
+5. **Before the next phase, redo one step without the doc** (see phase 6).
 
 ## The ideas that carry over, and the 3 that are new
 
@@ -68,7 +74,7 @@ These are new:
 
 The state is in S3, so both PCs see the same infrastructure. On the second PC:
 
-- Install the tools and sign in (doc 1, sections 1.0 and 1.1).
+- Install the tools and sign in (phase 1, sections 1.0 and 1.1).
 - Clone from GitHub: `git clone -b aws-applied https://github.com/RI-Sujon/AI-Powered_E-Commerce_Platform.git`
 - Run `terraform init` once in each environment folder.
 - Set the `TF_VAR_...` secrets again, with **the same values**. A different password changes the database.
@@ -78,6 +84,7 @@ Before you leave a PC: destroy what costs money, then commit and push. When you 
 ## Honest warnings
 
 - The Terraform here passed `terraform validate` and an offline plan with Terraform 1.15.8 and AWS provider
-  6.75.0 on 2026-12-30. The Kubernetes overlay was rendered with `kubectl kustomize`. **None of it had been
-  applied to real AWS when it was written.** Expect to fix something, and write down what you changed.
-- Left running, these resources use up your credits. Read doc 0 first.
+  6.75.0 on 2026-12-30. The Kubernetes overlay was rendered with `kubectl kustomize`. **Phases 1 and 2 have
+  also worked on real AWS.** Phases 3 and 4 have not run yet, so expect to fix something, and write down what you
+  changed.
+- Left running, these resources use up your credits. Read phase 0 first.

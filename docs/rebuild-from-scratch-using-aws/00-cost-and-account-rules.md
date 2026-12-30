@@ -32,30 +32,31 @@ On-demand prices for `ap-south-1`, from the AWS price list files on 2026-12-30:
 |---|---|---|---|
 | Load balancer, with its 2 public IP addresses | $0.034 | $0.14 | $0.41 |
 | 2 Fargate tasks (0.5 vCPU, 1 GB each), with public IPs | $0.062 | $0.25 | $0.74 |
-| RDS `db.t4g.micro` with 20 GB | $0.025 | $0.10 | $0.30 |
-| **Whole app stack (docs 2 and 3)** | **about $0.12** | **$0.48** | **$1.44** |
-| **EKS: control plane, 1 node, 1 load balancer (doc 4)** | **$0.24** | **$0.97** | **$2.91** |
+| RDS `db.t3.micro` with 20 GB | $0.030 | $0.12 | $0.36 |
+| **Whole app stack (phases 2 and 3)** | **about $0.13** | **$0.50** | **$1.51** |
+| **EKS: control plane, 1 node, 1 load balancer (phase 4)** | **$0.24** | **$0.97** | **$2.91** |
 
 These cost nothing, or less than a cent a day: the state bucket, ECR images, IAM roles, the VPC, subnets and
 security groups. Traffic, logs, secrets and any tax are extra but small at this size.
 
-## The 7-day plan
+## The phases, and what may stay running
 
-| Day | Do | Keep running afterwards? |
+| Phase | Do | Keep running when you stop working? |
 |---|---|---|
-| 1 | docs 0 and 1 | Yes, it is free |
-| 2 | doc 2, sections 2.0 to 2.3: registry and network | Yes, it is almost free |
-| 3 | doc 2, sections 2.4 to 2.6: database and app | **No. Destroy the same day** |
-| 4 | doc 3: pipeline | **No** |
-| 5 | doc 4: local Kubernetes, then EKS | **Never** |
-| 6 | AI on Bedrock, and a full test | **No** |
-| 7 | Rebuild without notes, then doc 5 | Everything gone |
+| 0, 1 | Account, sign-in and state bucket | Yes, it is free |
+| 2, sections 2.1 to 2.3 | Registry and network | Yes, it is almost free |
+| 2, sections 2.4 and 2.5 | Database and app | **No. Destroy before you stop** |
+| 3 | Pipeline | **No** |
+| 4 | Kubernetes on EKS | **Never** |
+| Extra | AI on Bedrock, and a full test | **No** |
+| 5 | Teardown | Everything gone |
+| 6 | Self-test: rebuild without notes | **No** |
 
 ## Rules
 
-1. Destroy `dev` and `eks-learning` at the end of every day, even if you continue tomorrow.
-2. Never run `dev` and `eks-learning` on the same day.
-3. Look at your credits at the start of each day: the account menu at the top right of the console.
+1. Destroy `dev` and `eks-learning` every time you stop working, even if you continue tomorrow.
+2. Never run `dev` and `eks-learning` at the same time.
+3. Look at your credits each time you start working: the account menu at the top right of the console.
 4. Run the check in [05-teardown.md](05-teardown.md) before you close the laptop. On Azure this was
    `az resource list -o table`.
 

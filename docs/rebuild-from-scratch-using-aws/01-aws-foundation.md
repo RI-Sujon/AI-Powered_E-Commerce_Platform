@@ -5,21 +5,32 @@
 
 On Azure this layer was large: resource groups, storage accounts, the Container Apps environment, Postgres and
 Key Vault, all made by hand. **On AWS only one thing is made by hand: the state bucket.** Terraform makes the
-rest, so that you can delete and recreate it every day.
+rest, so that you can delete it and create it again at any time.
 
 ## 1.0 Tools you need installed
 
 **Azure:** `az`, `terraform`, `docker`, `kubectl`, `helm`, `git`.
-**AWS:** the same list, with `aws` in place of `az`.
+**AWS:** the same list, with `aws` in place of `az`, and `podman` in place of `docker`.
+
+*Why Podman:* it builds and pushes the same images with the same commands, and it is free for company use. Docker
+Desktop needs a paid licence in larger companies.
 
 ```powershell
 winget install Amazon.AWSCLI
 # close PowerShell, open it again, then check each tool
 aws --version          # 2.32.0 or higher, because `aws login` needs it
 terraform version      # 1.11 or higher, because S3 state locking needs it
-docker version
-kubectl version --client
-helm version
+podman --version
+kubectl version --client   # Docker Desktop used to bring it. If missing: winget install Kubernetes.kubectl
+helm version               # if missing: winget install Helm.Helm
+```
+
+Podman runs containers inside a small Linux machine. Start it once after each restart of the PC:
+
+```powershell
+podman machine init        # only the first time
+podman machine start
+podman info                # no error means it is ready
 ```
 
 ## 1.1 Log in and check the account
@@ -39,7 +50,7 @@ aws configure list                   # region must be ap-south-1
 ```
 
 *Why a profile:* it is a named set of sign-in settings, so every command uses the right account.
-*Why `aws login`:* no permanent key is saved on the PC. A session lasts 12 hours at most, so sign in each day.
+*Why `aws login`:* no permanent key is saved on the PC. A session lasts 12 hours at most, so expect to sign in again each day you work.
 
 **Start of every new PowerShell window:** set `$env:AWS_PROFILE = 'learn'` again.
 
@@ -84,16 +95,16 @@ same chicken-and-egg problem as on Azure.
 
 | Section | Azure, by hand | AWS |
 |---|---|---|
-| 1.6 | Container Apps environment | VPC, load balancer and ECS cluster, made by Terraform in doc 2 |
-| 1.7 | PostgreSQL Flexible Server and databases | RDS, made by Terraform in doc 2 |
-| 1.8 | Key Vault | Secrets Manager, made by Terraform in doc 2 |
+| 1.6 | Container Apps environment | VPC, load balancer and ECS cluster, made by Terraform in phase 2 |
+| 1.7 | PostgreSQL Flexible Server and databases | RDS, made by Terraform in phase 2 |
+| 1.8 | Key Vault | Secrets Manager, made by Terraform in phase 2 |
 
-*Why the difference:* on Azure these stayed up for weeks. On AWS you delete them every evening, and only
+*Why the difference:* on Azure these stayed up for weeks. On AWS you delete them when you stop working, and only
 Terraform makes that quick and safe.
 
 ## 1.9 Container images
 
-**Azure and AWS:** nothing yet. The registry comes from the `shared` stack in doc 2, section 2.2.
+**Azure and AWS:** nothing yet. The registry comes from the `shared` stack in phase 2, section 2.2.
 
 ## 1.10 Done when
 

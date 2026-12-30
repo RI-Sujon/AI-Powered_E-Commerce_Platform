@@ -5,7 +5,11 @@
 **Azure:** `az group delete` was a safety net that removed anything you had forgotten.
 **AWS:** there is no such net. Destroy each stack, then **check**.
 
-## 5.1 End of every day
+## 5.1 Every time you stop working
+
+**First:** if you opened CloudShell inside your VPC (`db-admin`, phase 2 section 2.5), delete that environment in
+CloudShell with **Actions → Delete**. Terraform did not make it, so it cannot delete it, and it can block the network
+from being deleted.
 
 ```powershell
 $env:AWS_PROFILE = 'learn'
@@ -19,7 +23,7 @@ Close this PowerShell window afterwards, so that the fake values are not used by
 
 ## 5.2 EKS
 
-Follow [doc 4, section B.6](04-kubernetes-local-and-eks.md) in that exact order: Ingress, Postgres, PVC, then
+Follow [phase 4, section B.6](04-kubernetes-local-and-eks.md) in that exact order: Ingress, Postgres, PVC, then
 `terraform destroy`.
 
 ## 5.3 Check that nothing is left
@@ -41,7 +45,7 @@ aws secretsmanager list-secrets       --query "SecretList[].Name"
 Every answer should be `[]`. If one is not, find out which stack made it and destroy it there. For something that
 Kubernetes left behind, delete it in the console.
 
-## 5.4 Last day: remove everything
+## 5.4 The end: remove everything
 
 Only when you are finished with AWS:
 
@@ -58,7 +62,7 @@ Only when you are finished with AWS:
 ```powershell
 kubectl config get-contexts           # delete old EKS contexts
 aws logout --profile learn
-docker system prune                   # optional. It removes unused images and containers
+podman system prune                   # optional. It removes unused images and containers
 ```
 
 Also delete the three GitHub repository secrets and the `aws-deploy` branch.

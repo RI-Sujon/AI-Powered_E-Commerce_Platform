@@ -1,7 +1,7 @@
 # 2 — Terraform: registry, network, database and app
 
 > Azure version: [02-terraform.md](../rebuild-from-scratch/02-terraform.md).
-> Days 2 and 3. Prerequisite: doc 1 done.
+> Phase 2. Prerequisite: phase 1 done.
 
 ## 2.0 The mental model
 
@@ -23,7 +23,7 @@ terraform-aws/
 └── environments/
     ├── shared/             like environments/shared: the registry
     ├── dev/                like environments/dev: the database and the two apps
-    └── eks-learning/       like environments/aks-learning (doc 4)
+    └── eks-learning/       like environments/aks-learning (phase 4)
 ```
 
 What a request passes through:
@@ -54,15 +54,11 @@ tfplan
 
 Do commit the `.terraform.lock.hcl` files that `init` creates. They pin the provider version for both PCs.
 
----
-
-# Day 2
-
 ## 2.2 `shared` stack: the image registry
 
 **Azure:** `shared` made one ACR that held both images, plus Azure OpenAI and the pgvector allow-list.
-**AWS:** `shared` makes one ECR repository for each image. RDS needs no pgvector allow-list, and Bedrock comes on
-day 6.
+**AWS:** `shared` makes one ECR repository for each image. RDS needs no pgvector allow-list, and Bedrock comes
+later, in the extra phase.
 
 `terraform-aws/environments/shared/providers.tf`:
 
@@ -127,38 +123,66 @@ If `init` or `plan` says it found no valid credentials, run `aws sts get-caller-
 Terraform still fails, use the `credential_process` profile from
 [this AWS page](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html).
 
-**Push your first images** (Docker Desktop must be running):
+**Push your first images** with Podman (`podman machine start` first, if it is not running):
 
 | Azure | AWS |
 |---|---|
-| `az acr login --name ecommerceacrrabiuru` | `aws ecr get-login-password` piped into `docker login` |
+| `az acr login --name ecommerceacrrabiuru` | `aws ecr get-login-password`, then `podman login` |
+| `docker build`, `docker push` | `podman build`, `podman push` |
 | `ecommerceacrrabiuru.azurecr.io/...` | `<account>.dkr.ecr.ap-south-1.amazonaws.com/...` |
 
 ```powershell
 $acct = aws sts get-caller-identity --query Account --output text
 $reg  = "$acct.dkr.ecr.ap-south-1.amazonaws.com"
-aws ecr get-login-password | docker login --username AWS --password-stdin $reg
+
+$pw = aws ecr get-login-password
+podman login --username AWS --password $pw $reg      # Login Succeeded
+Remove-Variable pw
 
 cd ..\..\..\src\ProjectMainApp
-docker build -f Project.Endpoint/Dockerfile -t "$reg/ecommerceapp-api:1" .
-docker build -f Project.Web/Dockerfile      -t "$reg/ecommerceapp-web:1" .
-docker push "$reg/ecommerceapp-api:1"
-docker push "$reg/ecommerceapp-web:1"
+podman build --format docker -f Project.Endpoint/Dockerfile -t "$reg/ecommerceapp-api:1" .
+podman build --format docker -f Project.Web/Dockerfile      -t "$reg/ecommerceapp-web:1" .
+podman push "$reg/ecommerceapp-api:1"
+podman push "$reg/ecommerceapp-web:1"
 aws ecr list-images --repository-name ecommerceapp-api
+aws ecr list-images --repository-name ecommerceapp-web
 ```
+
+*Why a variable and not a `|` pipe:* piping the password from `aws` into `podman login` failed in PowerShell with
+`Your Authorization Token is invalid`. With the variable it worked. The password lasts 12 hours.
+*Why `--format docker`:* it keeps the health check that is written in the Dockerfiles.
 
 ## 2.3 `network` module: what Container Apps hid from you
 
-**Azure:** one command, `az containerapp env create`, gave you a private network, a public address and routing.
-**AWS:** you build these parts:
+**You never built a network yourself on Azure.** You used one, but Azure made it for you. So this is the first
+really new topic:
 
-| Part | What it does |
-|---|---|
-| VPC | Your private network, with addresses `10.0.x.x` |
-| Subnet | A slice of the VPC inside one data centre zone |
-| Internet gateway | The door between the VPC and the internet |
-| Route table | The signpost. A subnet is "public" because its route table points to the internet gateway |
-| Security group | A firewall around each resource. It blocks all incoming traffic until a rule allows it |
+| What you needed | On Azure | On AWS |
+|---|---|---|
+| A private network for the apps | Came with `az containerapp env create` | You create a VPC and subnets |
+| Internet access and an app address | Built into Container Apps | Internet gateway and route table now, load balancer in 2.5 |
+| Protection for the database | Postgres firewall rules, by IP address | A security group: only your app can reach it |
+| A network for Kubernetes | AKS made it | You use this same module again in phase 4 |
+
+*Why is AWS different?* Container Apps is a fully managed service that hides the network. ECS gives you more
+control, so you must bring the network yourself. Azure has the same parts, and many companies build them by hand
+there too:
+
+| Part | Simple meaning | Same thing on Azure |
+|---|---|---|
+| **VPC** | Your private network, with addresses `10.0.x.x` | Virtual Network (VNet) |
+| **Subnet** | A smaller part of that network, in one zone (data centre area) | Subnet |
+| **Internet gateway** | The door between the VPC and the internet | Built in, so you never see it |
+| **Route table** | The signpost that says where traffic goes. A subnet is "public" because its route table points to the internet gateway | Route table |
+| **Security group** | A firewall around each resource. It blocks all incoming traffic until a rule allows it | Network Security Group (NSG) |
+
+*Why two subnets:* a load balancer and a database subnet group both need two zones.
+
+The one thing to remember is the direction of the traffic. Each part accepts traffic only from the one before it:
+
+```text
+internet ──80──> load balancer ──8080──> app ──5432──> database
+```
 
 `terraform-aws/modules/network/main.tf`:
 
@@ -218,8 +242,9 @@ output "vpc_id" { value = aws_vpc.this.id }
 output "subnet_ids" { value = aws_subnet.public[*].id }
 ```
 
-Now start the `dev` stack with only its network. `terraform-aws/environments/dev/providers.tf` is the same as in
-`shared`, with two changes: `key = "dev/terraform.tfstate"` and `stack = "dev"`.
+A **module** only describes the network. Nothing exists until an environment uses it, so start the `dev` stack with
+only its network. `terraform-aws/environments/dev/providers.tf` is the same as in `shared`, with two changes:
+`key = "dev/terraform.tfstate"` and `stack = "dev"`.
 
 `terraform-aws/environments/dev/network.tf`:
 
@@ -278,24 +303,40 @@ resource "aws_vpc_security_group_egress_rule" "all_out" {
 }
 ```
 
+*How to read a rule:* `security_group_id` is the group that **receives** the traffic. `referenced_security_group_id`
+is who may **send** it. So `db_from_app` means "the database accepts port 5432 from the app". It names a group, not
+an IP address, so it still works when the app gets a new address.
+
 ```powershell
-cd ..\..\terraform-aws\environments\dev
-terraform fmt          # tidies the spacing. The pipeline in doc 3 checks it
+cd E:\Doom\ECommerceProject\terraform-aws\environments\dev
+$env:AWS_PROFILE = 'learn'
+terraform fmt          # tidies the spacing. The pipeline in phase 3 checks it
 terraform init
-terraform plan        # expect: 15 to add
-terraform apply       # network and security groups cost nothing
+terraform plan         # expect: 15 to add
+terraform apply        # network and security groups cost nothing
 ```
+
+Where the 15 come from:
+
+| Count | What |
+|---|---|
+| 1 | VPC |
+| 2 | Subnets |
+| 1 | Internet gateway |
+| 1 + 2 | Route table, and its link to each subnet |
+| 3 | Security groups: load balancer, app, database |
+| 3 | Rules for incoming traffic, one for each group |
+| 2 | Rules for outgoing traffic, for the load balancer and the app |
+
+Look at what you made: in the console, open **VPC → Your VPCs**, choose the VPC, then the **Resource map** tab. It draws
+the subnets, the route table and the internet gateway.
 
 *Simplified on purpose:* real projects put the app and database in **private** subnets and add a NAT gateway,
 which is billed every hour. Here the tasks have public IP addresses, but their security group accepts traffic
 only from the load balancer.
 
-**Day 2 is done when** a second `terraform plan` says "No changes", both images are in ECR, and you can explain
+**2.3 is done when** a second `terraform plan` says "No changes", both images are in ECR, and you can explain
 what stops a stranger from reaching the database.
-
----
-
-# Day 3
 
 ## 2.4 `dev` stack: database, secrets and roles
 
@@ -332,7 +373,7 @@ resource "aws_db_instance" "postgres" {
   identifier             = "ecommerce-dev"
   engine                 = "postgres"
   engine_version         = "16"
-  instance_class         = "db.t4g.micro"
+  instance_class         = "db.t3.micro"
   allocated_storage      = 20
   storage_type           = "gp3"
   storage_encrypted      = true
@@ -343,7 +384,7 @@ resource "aws_db_instance" "postgres" {
   vpc_security_group_ids = [aws_security_group.db.id]
   publicly_accessible    = false
 
-  # Learning settings: they make daily destroy quick and complete. Never use them in production.
+  # Learning settings: they make destroy quick and complete. Never use them in production.
   backup_retention_period = 0
   skip_final_snapshot     = true
   apply_immediately       = true
@@ -364,7 +405,7 @@ locals {
 resource "aws_secretsmanager_secret" "app" {
   for_each                = toset(["ConnectionStrings__DefaultConnection", "Jwt__Key"])
   name                    = "ecommerce-dev/${each.key}"
-  recovery_window_in_days = 0 # delete at once, so tomorrow's apply can use the same name
+  recovery_window_in_days = 0 # delete at once, so the next apply can use the same name
 }
 
 resource "aws_secretsmanager_secret_version" "app" {
@@ -375,7 +416,7 @@ resource "aws_secretsmanager_secret_version" "app" {
 ```
 
 *Why `recovery_window_in_days = 0`:* a deleted secret normally keeps its name reserved, like Key Vault
-soft-delete. That would break tomorrow's `apply`.
+soft-delete. That would break the next `apply`.
 
 **Roles.** Azure: a managed identity plus a role assignment. AWS: a role with a trust policy and a permission
 policy. ECS needs two roles, and people often confuse them:
@@ -425,12 +466,72 @@ resource "aws_iam_role_policy" "read_secrets" {
 }
 
 # Task role: used by YOUR CODE. This is the managed identity of the app. It has no permissions yet;
-# day 6 adds Bedrock here.
+# the Bedrock phase adds them here.
 resource "aws_iam_role" "api_task" {
   name               = "ecommerce-dev-api-task"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_trust.json
 }
 ```
+
+**Apply this part first**, so that the database is ready before the apps need it. **From here you use credits:** the
+database costs about $0.03 an hour.
+
+You choose two secret values yourself. They are environment variables for this window only, as on Azure:
+
+```powershell
+cd E:\Doom\ECommerceProject\terraform-aws\environments\dev
+$env:AWS_PROFILE = 'learn'
+$env:TF_VAR_postgres_admin_password = '<16 or more letters and digits>'
+$env:TF_VAR_jwt_key                 = '<any random string, 32 or more characters>'
+terraform fmt
+terraform plan         # expect: 10 to add, if the network is already there
+terraform apply        # the database takes several minutes
+```
+
+Use only letters and digits in the password. RDS refuses some symbols, and `;` would break the connection string.
+Save both values in your own password manager, because you need the same ones in every new window and on your other
+PC. Never put them in a file in the repo. Terraform also stores them in the state file, which is why the state bucket
+must stay private.
+
+**Verify:**
+
+| Azure | AWS |
+|---|---|
+| `az postgres flexible-server show ...` | `aws rds describe-db-instances` |
+| `az keyvault secret list ...` | `aws secretsmanager list-secrets` |
+
+```powershell
+aws rds describe-db-instances --query "DBInstances[].[DBInstanceIdentifier,DBInstanceStatus,PubliclyAccessible]" --output table
+aws secretsmanager list-secrets --query "SecretList[].Name"
+```
+
+The database should be `available`, with public access `False`. You cannot connect to it from your PC, and that is
+correct: only the app may reach it.
+
+**When it fails** (both of these really happened, on 2026-12-30):
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| RDS refuses the password | It has a symbol that RDS does not allow: `/`, `@`, `"` or a space | Set `$env:TF_VAR_postgres_admin_password` again with only letters and digits, then `terraform apply` |
+| `apply` waits a long time (about 23 minutes for us), then fails. The database status is `insufficient-capacity` | AWS had no free `db.t4g.micro` machine in Mumbai at that time. Your code is correct | Use another size. We changed `instance_class` to `db.t3.micro`, which is in the code above |
+
+If the database is slow, do not wait without looking. Ask RDS what is happening, in a second PowerShell window:
+
+```powershell
+$env:AWS_PROFILE = 'learn'
+aws rds describe-db-instances --db-instance-identifier ecommerce-dev --query "DBInstances[0].DBInstanceStatus"
+aws rds describe-events --source-type db-instance --source-identifier ecommerce-dev --duration 120 --query "Events[].[Date,Message]" --output table
+```
+
+After you change the size, run `terraform plan`. It should say that `aws_db_instance.postgres` **must be replaced**,
+because the failed database cannot be used. If it says "updated in-place", use
+`terraform apply "-replace=aws_db_instance.postgres"`. This deletes the failed database, which has no data in it.
+
+*Compare with Azure:* it is the same kind of problem as with AKS, where your subscription did not allow the B-series
+sizes and you moved to `Standard_D2as_v4`. A size in the price list is not always a size you can get.
+
+**Stopping here?** Run `terraform destroy` in this folder. It also removes the free network, and `terraform apply` brings
+both back (25 to add).
 
 ## 2.5 `dev` stack: the two apps
 
@@ -636,7 +737,7 @@ module "api" {
     Jwt__ExpiryMinutes     = "60"
   }
 
-  secrets = { for name, version in aws_secretsmanager_secret_version.app : name => version.arn }
+  secrets = { for name, version in aws_secretsmanager_secret_version.app : name => version.secret_arn }
 
   depends_on = [aws_iam_role_policy.read_secrets, aws_iam_role_policy_attachment.execution]
 }
@@ -667,21 +768,16 @@ module "web" {
 output "web_url" { value = "http://${aws_lb.this.dns_name}" }
 ```
 
-**Deploy.** Secrets are environment variables for this window only, as on Azure:
+**Deploy.** In a new window, set the profile and the two `TF_VAR_...` values from 2.4 again, with the same values.
 
 ```powershell
-$env:AWS_PROFILE = 'learn'
-$env:TF_VAR_postgres_admin_password = '<16 or more letters and digits>'
-$env:TF_VAR_jwt_key                 = '<any random string, 32 or more characters>'
-cd terraform-aws\environments\dev
+cd E:\Doom\ECommerceProject\terraform-aws\environments\dev
+terraform fmt -recursive ..\..
 terraform init         # again, because there is a new module
-terraform plan         # expect: 23 to add, if the network is already there (38 from zero)
+terraform plan         # expect: 13 to add after 2.4 (38 from zero)
 terraform apply
 terraform output       # web_url
 ```
-
-Use only letters and digits in the password. RDS refuses some symbols, and `;` would break the connection string.
-Save both values in your own password manager, because you need the same ones on your other PC.
 
 **Verify:**
 
@@ -703,6 +799,45 @@ passwords on this site.
 The API runs its migrations at startup because `ASPNETCORE_ENVIRONMENT` is `Development`, and the migrations
 also create the `vector` extension. A new database has no products until you add some.
 
+### Make an admin user with SQL
+
+A new database has no admin. The app stores a password as a BCrypt hash, so do not insert a user with a plain
+password. **Register normally on the website, then change the role with SQL.**
+
+| | Azure | AWS |
+|---|---|---|
+| Can your PC reach the database? | Yes, if a firewall rule allowed your IP address | No, it is private |
+| A terminal in the browser | Azure Cloud Shell | AWS CloudShell, opened **inside your VPC** |
+
+1. **Register** on your website with the email address you want for the admin.
+2. **Copy the database address.** In the console: **RDS → Databases → `ecommerce-dev` → Connectivity & security →
+   Endpoint**.
+3. **Open a terminal inside your network.** Search **CloudShell**, then **+ → Create VPC environment**:
+   - Name: `db-admin`
+   - VPC: `ecommerce-dev`
+   - Subnet: `ecommerce-dev-public-1`
+   - Security group: `ecommerce-dev-app`, because the database accepts only that group
+4. **Connect.** It asks for your database password, and nothing appears while you type it:
+
+```bash
+psql "host=<endpoint> port=5432 dbname=ecommercedb_dev user=postgres sslmode=require"
+```
+
+5. **Change the role.** Keep the double quotes, and write the email in small letters:
+
+```sql
+UPDATE "Users" SET "Role" = 'Admin' WHERE "Email" = 'you@example.com';
+SELECT "Id", "Email", "Role" FROM "Users";
+```
+
+   It should print `UPDATE 1`. Type `\q` to leave.
+6. **Log out of the website and log in again.** The role is stored in the login token, so the old login still says
+   Customer.
+7. **Delete the environment:** in CloudShell, choose `db-admin`, then **Actions → Delete**. It uses your network, so it
+   can block `terraform destroy`.
+
+`terraform destroy` also deletes this database, so you repeat these steps after the next `apply`.
+
 **When it fails:**
 
 | Symptom | Likely cause | Look at |
@@ -716,7 +851,7 @@ also create the `vector` extension. A new database has no products until you add
 ## 2.6 `staging` and `prod`
 
 **Azure:** two more folders, almost the same as `dev`.
-**AWS:** skip them this week. They repeat the same idea and double or triple the cost. To add one later, copy the
+**AWS:** skip them for now. They repeat the same idea and double or triple the cost. To add one later, copy the
 `dev` folder and change the names, the state `key` and the network range. As on Azure, the API does not run
 migrations outside Development, so you would need to run them yourself.
 
@@ -730,7 +865,10 @@ Changing only a **secret value** does not restart the app, as on Azure. Force it
 aws ecs update-service --cluster ecommerce-dev --service ecommerce-api-dev --force-new-deployment
 ```
 
-## 2.8 End of the day, and done when
+## 2.8 Before you stop, and done when
+
+**First delete the CloudShell environment** `db-admin`, if you made one (CloudShell → **Actions → Delete**). It holds a
+network connection in your VPC, so `destroy` can get stuck on the subnet or the security group.
 
 ```powershell
 terraform destroy      # in environments\dev. Keep shared: it costs almost nothing
@@ -740,7 +878,17 @@ Then run the check in [05-teardown.md](05-teardown.md).
 
 - The products page loaded through the load balancer.
 - A second `terraform plan` said "No changes".
-- `destroy` finished without errors, and you can `apply` again tomorrow.
+- You made an admin user, and it can log in.
+- `destroy` finished without errors, and you can `apply` again next time.
+- You committed the phase:
+
+```powershell
+cd E:\Doom\ECommerceProject
+git add docs terraform-aws
+git status             # no tfstate, tfplan or .terraform files in the list
+git commit -m "Phase 2: Terraform for AWS"
+git push github aws-applied
+```
 
 Next: [03-github-actions-pipeline.md](03-github-actions-pipeline.md).
 
