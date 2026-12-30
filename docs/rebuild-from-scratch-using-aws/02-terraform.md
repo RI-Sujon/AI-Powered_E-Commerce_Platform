@@ -573,6 +573,12 @@ variable "memory" {
   default = 1024 # MiB
 }
 
+variable "run_migrations" {
+  type        = bool
+  default     = false
+  description = "Run the migration bundle from the same image before the app starts"
+}
+
 variable "env_vars" {
   type    = map(string)
   default = {}
@@ -592,6 +598,30 @@ resource "aws_cloudwatch_log_group" "this" {
   retention_in_days = 3
 }
 
+locals {
+  environment = [for k, v in var.env_vars : { name = k, value = v }]
+  secrets     = [for k, arn in var.secrets : { name = k, valueFrom = arn }]
+
+  log_options = {
+    "awslogs-group"         = aws_cloudwatch_log_group.this.name
+    "awslogs-region"        = var.region
+    "awslogs-stream-prefix" = "app"
+  }
+
+  # Runs first, updates the database, and stops. If it fails, the app does not start and the old version stays.
+  migrate_container = {
+    name             = "migrate"
+    image            = var.image
+    essential        = false
+    entryPoint       = ["/app/efbundle"]
+    environment      = local.environment
+    secrets          = local.secrets
+    logConfiguration = { logDriver = "awslogs", options = local.log_options }
+  }
+
+  wait_for_migrate = { dependsOn = [{ containerName = "migrate", condition = "SUCCESS" }] }
+}
+
 # WHAT to run: image, size, settings, secrets, logs.
 resource "aws_ecs_task_definition" "this" {
   family                   = var.name
@@ -602,23 +632,21 @@ resource "aws_ecs_task_definition" "this" {
   execution_role_arn       = var.execution_role_arn
   task_role_arn            = var.task_role_arn
 
-  container_definitions = jsonencode([{
-    name         = var.name
-    image        = var.image
-    essential    = true
-    portMappings = [{ containerPort = 8080 }]
-    environment  = [for k, v in var.env_vars : { name = k, value = v }]
-    secrets      = [for k, arn in var.secrets : { name = k, valueFrom = arn }]
-
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        "awslogs-group"         = aws_cloudwatch_log_group.this.name
-        "awslogs-region"        = var.region
-        "awslogs-stream-prefix" = "app"
-      }
-    }
-  }])
+  container_definitions = jsonencode(concat(
+    [for c in [local.migrate_container] : c if var.run_migrations],
+    [merge(
+      {
+        name             = var.name
+        image            = var.image
+        essential        = true
+        portMappings     = [{ containerPort = 8080 }]
+        environment      = local.environment
+        secrets          = local.secrets
+        logConfiguration = { logDriver = "awslogs", options = local.log_options }
+      },
+      { for k, v in local.wait_for_migrate : k => v if var.run_migrations },
+    )],
+  ))
 }
 
 # The list of healthy containers that the load balancer may send requests to.
@@ -850,10 +878,24 @@ SELECT "Id", "Email", "Role" FROM "Users";
 
 ## 2.6 `staging` and `prod`
 
-**Azure:** two more folders, almost the same as `dev`.
-**AWS:** skip them for now. They repeat the same idea and double or triple the cost. To add one later, copy the
-`dev` folder and change the names, the state `key` and the network range. As on Azure, the API does not run
-migrations outside Development, so you would need to run them yourself.
+**Azure:** two more folders, almost the same as `dev`. They shared one Postgres server and one Container Apps environment.
+**AWS:** the same two folders, `environments/staging` and `environments/prod`. Each one is **complete and separate**: its
+own network, database, load balancer and apps. A mistake in staging cannot touch prod.
+
+The pipeline creates them in phase 3, so do not apply them from your PC. They are copies of `dev` with these changes:
+
+| In | `dev` | `staging` | `prod` |
+|---|---|---|---|
+| State `key` in `providers.tf` | `dev/...` | `staging/...` | `prod/...` |
+| All names | `ecommerce-dev` | `ecommerce-staging` | `ecommerce-prod` |
+| Database name | `ecommercedb_dev` | `ecommercedb_staging` | `ecommercedb_prod` |
+| `ASPNETCORE_ENVIRONMENT` | `Development` | `Staging` | `Production` |
+| `run_migrations` for the API | not set | `true` | `true` |
+
+*Same network range in all three (`10.0.0.0/16`):* that is fine, because the networks are not connected. Companies that
+connect their networks give each one a different range.
+*Smaller than Azure on purpose:* prod had 2 copies with 1 CPU on Azure. Here it has 1 copy with 0.5 vCPU, to save credits
+and stay under the account limit (normally 6 Fargate vCPUs, and a new account can have less).
 
 ## 2.7 Everyday commands
 

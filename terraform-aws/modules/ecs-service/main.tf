@@ -3,6 +3,30 @@ resource "aws_cloudwatch_log_group" "this" {
   retention_in_days = 3
 }
 
+locals {
+  environment = [for k, v in var.env_vars : { name = k, value = v }]
+  secrets     = [for k, arn in var.secrets : { name = k, valueFrom = arn }]
+
+  log_options = {
+    "awslogs-group"         = aws_cloudwatch_log_group.this.name
+    "awslogs-region"        = var.region
+    "awslogs-stream-prefix" = "app"
+  }
+
+  # Runs first, updates the database, and stops. If it fails, the app does not start and the old version stays.
+  migrate_container = {
+    name             = "migrate"
+    image            = var.image
+    essential        = false
+    entryPoint       = ["/app/efbundle"]
+    environment      = local.environment
+    secrets          = local.secrets
+    logConfiguration = { logDriver = "awslogs", options = local.log_options }
+  }
+
+  wait_for_migrate = { dependsOn = [{ containerName = "migrate", condition = "SUCCESS" }] }
+}
+
 # WHAT to run: image, size, settings, secrets, logs.
 resource "aws_ecs_task_definition" "this" {
   family                   = var.name
@@ -13,23 +37,21 @@ resource "aws_ecs_task_definition" "this" {
   execution_role_arn       = var.execution_role_arn
   task_role_arn            = var.task_role_arn
 
-  container_definitions = jsonencode([{
-    name         = var.name
-    image        = var.image
-    essential    = true
-    portMappings = [{ containerPort = 8080 }]
-    environment  = [for k, v in var.env_vars : { name = k, value = v }]
-    secrets      = [for k, arn in var.secrets : { name = k, valueFrom = arn }]
-
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        "awslogs-group"         = aws_cloudwatch_log_group.this.name
-        "awslogs-region"        = var.region
-        "awslogs-stream-prefix" = "app"
-      }
-    }
-  }])
+  container_definitions = jsonencode(concat(
+    [for c in [local.migrate_container] : c if var.run_migrations],
+    [merge(
+      {
+        name             = var.name
+        image            = var.image
+        essential        = true
+        portMappings     = [{ containerPort = 8080 }]
+        environment      = local.environment
+        secrets          = local.secrets
+        logConfiguration = { logDriver = "awslogs", options = local.log_options }
+      },
+      { for k, v in local.wait_for_migrate : k => v if var.run_migrations },
+    )],
+  ))
 }
 
 # The list of healthy containers that the load balancer may send requests to.

@@ -44,11 +44,11 @@ resource "aws_iam_role_policy_attachment" "power_user" {
   policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
 }
 
-# ...and the dev stack also creates two IAM roles, so allow only roles with our prefix.
+# ...and each app stack also creates two IAM roles, so allow only roles with our prefixes.
 data "aws_iam_policy_document" "manage_app_roles" {
   statement {
     actions   = ["iam:*"]
-    resources = ["arn:aws:iam::*:role/ecommerce-dev-*"]
+    resources = [for env in ["dev", "staging", "prod"] : "arn:aws:iam::*:role/ecommerce-${env}-*"]
   }
 }
 

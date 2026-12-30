@@ -16,7 +16,7 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 | Run cloud commands | `AzureCLI@2` task | `aws-actions/configure-aws-credentials`, then normal `run:` steps | 3 |
 | Keep pipeline secrets | Variable group `Ghora` | GitHub repository secrets | 3 |
 | Choose the image tag | `$(Build.BuildId)` | `$GITHUB_SHA` (the commit id) | 3 |
-| Track and approve deployments | Environments `DeveRabiuru`, `StagingRabiuru`, `ProdRabiuru` | Only dev. Pushing to `aws-deploy` is your approval | 3 |
+| Track and approve deployments | Environments `DeveRabiuru`, `StagingRabiuru`, `ProdRabiuru` | Jobs for dev, staging and prod. Environment `production` asks for your approval | 3 |
 | Deploy to Kubernetes | A second pipeline, `azure-pipelines-aks.yml` (`trigger: none`) | By hand from your PC, to learn each step | 4 |
 
 ## 2. Account and access
@@ -38,7 +38,7 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 | Provider | `hashicorp/azurerm` | `hashicorp/aws` | 2 |
 | Code folder | `terraform/` | `terraform-aws/` | 2 |
 | State storage | Storage accounts, container `tfstate` | One S3 bucket, `ecommerce-tfstate-rabiul01` | 1 |
-| Environments | `shared`, `dev`, `staging`, `prod`, `aks-learning` | `shared`, `dev`, `eks-learning` | 2, 4 |
+| Environments | `shared`, `dev`, `staging`, `prod`, `aks-learning` | `shared`, `dev`, `staging`, `prod`, `eks-learning` | 2, 3, 4 |
 
 ## 4. Running the app
 
@@ -63,6 +63,7 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 | Database | PostgreSQL Flexible Server `ecommerce-postgres-rabiuru` | RDS for PostgreSQL 16, `db.t3.micro` | 2 |
 | Vector search (pgvector) | Allow-list `VECTOR`, then `CREATE EXTENSION` | `CREATE EXTENSION` only | 2 |
 | App secrets | Secrets inside the Container App. Key Vault `ecommerce-kv-rabiuru` was also there | Secrets Manager | 2 |
+| Database updates in staging and prod | `dotnet ef database update` in the pipeline | A `migrate` container that runs before the API | 3 |
 | Cache | Azure Cache for Redis, `ecommerce-redis-dev` | Not used. The API falls back to memory. The AWS service is ElastiCache | – |
 | AI chat | Azure OpenAI, `gpt-4.1-mini` | Amazon Bedrock. Model not chosen yet | Extra |
 | AI embeddings | Azure OpenAI, `text-embedding-3-small` | Amazon Bedrock. Planned: Titan Text Embeddings V2 | Extra |
