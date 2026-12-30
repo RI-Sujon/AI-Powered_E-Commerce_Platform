@@ -1,0 +1,93 @@
+name: AWS deploy
+
+# Pushing to aws-applied only checks the code. It never touches AWS, so it can never cost money.
+# Pushing to aws-deploy builds the images and deploys the dev stack.
+on:
+  push:
+    branches: [aws-applied, aws-deploy]
+    paths-ignore: ["docs/**"]
+
+permissions:
+  id-token: write # lets the job ask GitHub for a sign-in token for AWS
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+
+      - name: terraform fmt and validate
+        run: |
+          terraform fmt -check -recursive terraform-aws
+          for env in shared dev; do
+            terraform -chdir=terraform-aws/environments/$env init -backend=false -input=false
+            terraform -chdir=terraform-aws/environments/$env validate
+          done
+
+      - name: Show the GitHub subject for the AWS trust policy
+        run: |
+          token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          jq -rn --arg t "$token" '$t | split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | .sub'
+
+  build:
+    needs: validate
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aws-actions/configure-aws-credentials@v6
+        id: aws
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Build and push both images
+        env:
+          REGISTRY: ${{ steps.aws.outputs.aws-account-id }}.dkr.ecr.ap-south-1.amazonaws.com
+        run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          cd src/ProjectMainApp
+          docker build -f Project.Endpoint/Dockerfile -t "$REGISTRY/ecommerceapp-api:$GITHUB_SHA" .
+          docker build -f Project.Web/Dockerfile -t "$REGISTRY/ecommerceapp-web:$GITHUB_SHA" .
+          docker push "$REGISTRY/ecommerceapp-api:$GITHUB_SHA"
+          docker push "$REGISTRY/ecommerceapp-web:$GITHUB_SHA"
+
+  deploy_dev:
+    needs: build
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    concurrency: aws-dev # never two applies at the same time
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - name: terraform apply
+        working-directory: terraform-aws/environments/dev
+        env:
+          TF_VAR_postgres_admin_password: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+          TF_VAR_jwt_key: ${{ secrets.JWT_KEY_DEV }}
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve -var "image_tag=$GITHUB_SHA"
+
+      - name: Smoke test
+        working-directory: terraform-aws/environments/dev
+        run: |
+          url=$(terraform output -raw web_url)
+          curl --fail --retry 10 --retry-all-errors --retry-delay 5 -sS -o /dev/null "$url/api/product/get-product-list"
+          echo "Deployed: $url"
