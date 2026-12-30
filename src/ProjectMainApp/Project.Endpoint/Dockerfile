@@ -26,6 +26,16 @@ RUN dotnet publish "Project.Endpoint.csproj" \
     -o /app/publish \
     /p:UseAppHost=false
 
+# Migration bundle: one file that brings a database up to date. Staging and prod run it before the API starts.
+# The value below only lets the tool start the app while building. It is not real and stays in this stage.
+RUN dotnet tool install dotnet-ef --version 9.0.5 --tool-path /tools
+RUN ConnectionStrings__DefaultConnection="Host=build-only" \
+    /tools/dotnet-ef migrations bundle \
+    --project ../Project.Data \
+    --configuration Release \
+    --target-runtime linux-x64 \
+    --output /app/publish/efbundle
+
 # ============================================
 # STAGE 2: Runtime
 # ============================================

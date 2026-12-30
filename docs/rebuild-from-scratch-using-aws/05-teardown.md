@@ -13,11 +13,19 @@ from being deleted.
 
 ```powershell
 $env:AWS_PROFILE = 'learn'
-cd terraform-aws\environments\dev
 $env:TF_VAR_postgres_admin_password = 'x'   # destroy still needs values, as on Azure. Any value works
 $env:TF_VAR_jwt_key                 = 'x'
-terraform destroy
+cd E:\Doom\ECommerceProject\terraform-aws\environments
+
+terraform "-chdir=prod" init
+terraform "-chdir=prod" destroy             # check the plan, then type yes
+terraform "-chdir=staging" init
+terraform "-chdir=staging" destroy
+terraform "-chdir=dev" destroy
 ```
+
+Skip an environment that you did not create. First check on GitHub that no pipeline run is still working or waiting for
+approval. Reject a waiting run, or it can create prod again.
 
 Close this PowerShell window afterwards, so that the fake values are not used by the next `apply`.
 

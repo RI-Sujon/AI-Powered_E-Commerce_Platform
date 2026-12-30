@@ -22,6 +22,12 @@ variable "memory" {
   default = 1024 # MiB
 }
 
+variable "run_migrations" {
+  type        = bool
+  default     = false
+  description = "Run the migration bundle from the same image before the app starts"
+}
+
 variable "env_vars" {
   type    = map(string)
   default = {}

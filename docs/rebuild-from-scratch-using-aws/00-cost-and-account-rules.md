@@ -34,6 +34,7 @@ On-demand prices for `ap-south-1`, from the AWS price list files on 2026-12-30:
 | 2 Fargate tasks (0.5 vCPU, 1 GB each), with public IPs | $0.062 | $0.25 | $0.74 |
 | RDS `db.t3.micro` with 20 GB | $0.030 | $0.12 | $0.36 |
 | **Whole app stack (phases 2 and 3)** | **about $0.13** | **$0.50** | **$1.51** |
+| **dev, staging and prod together (phase 3)** | **about $0.38** | **$1.51** | **$4.54** |
 | **EKS: control plane, 1 node, 1 load balancer (phase 4)** | **$0.24** | **$0.97** | **$2.91** |
 
 These cost nothing, or less than a cent a day: the state bucket, ECR images, IAM roles, the VPC, subnets and
@@ -54,8 +55,8 @@ security groups. Traffic, logs, secrets and any tax are extra but small at this 
 
 ## Rules
 
-1. Destroy `dev` and `eks-learning` every time you stop working, even if you continue tomorrow.
-2. Never run `dev` and `eks-learning` at the same time.
+1. Destroy `dev`, `staging`, `prod` and `eks-learning` every time you stop working, even if you continue tomorrow.
+2. Never run `eks-learning` at the same time as the other environments.
 3. Look at your credits each time you start working: the account menu at the top right of the console.
 4. Run the check in [05-teardown.md](05-teardown.md) before you close the laptop. On Azure this was
    `az resource list -o table`.

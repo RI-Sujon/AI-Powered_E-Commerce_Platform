@@ -6,7 +6,7 @@
 
 ```text
 push to aws-applied ──> validate                              (never touches AWS, $0)
-push to aws-deploy  ──> validate ──> build + push ──> terraform apply dev ──> smoke test
+push to aws-deploy  ──> validate ──> build + push ──> dev ──> staging ──> YOU APPROVE ──> prod
 ```
 
 | Azure DevOps | GitHub Actions |
@@ -17,11 +17,15 @@ push to aws-deploy  ──> validate ──> build + push ──> terraform appl
 | Self-hosted agent on your PC | A machine that GitHub gives you for each run (`ubuntu-latest`) |
 | Service connection | IAM role, used through OIDC |
 | Variable group `ecommerce-secrets` | Repository secrets |
-| Environments with approval | Environments with approval, or the separate branch used here |
+| Environments `DeveRabiuru`, `StagingRabiuru`, `ProdRabiuru` | Jobs `deploy_dev`, `deploy_staging`, `deploy_prod` |
+| Approval check on an environment | GitHub environment `production`, with a required reviewer |
 | `$(Build.BuildId)` as the image tag | `$GITHUB_SHA`, the commit id |
 
 *Why a separate `aws-deploy` branch:* a normal push must not start resources that cost money. It is the same
 reason `azure-pipelines-aks.yml` had `trigger: none`. You deploy on purpose, by pushing to `aws-deploy`.
+
+*Why build only once:* staging and prod get the **same image** that was tested in dev. If each environment built its own
+image, prod could run something that nobody tested. Azure worked the same way.
 
 ## 3.1 Organisation, project, repo
 
@@ -87,11 +91,11 @@ resource "aws_iam_role_policy_attachment" "power_user" {
   policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
 }
 
-# ...and the dev stack also creates two IAM roles, so allow only roles with our prefix.
+# ...and each app stack also creates two IAM roles, so allow only roles with our prefixes.
 data "aws_iam_policy_document" "manage_app_roles" {
   statement {
     actions   = ["iam:*"]
-    resources = ["arn:aws:iam::*:role/ecommerce-dev-*"]
+    resources = [for env in ["dev", "staging", "prod"] : "arn:aws:iam::*:role/ecommerce-${env}-*"]
   }
 }
 
@@ -106,7 +110,7 @@ output "github_deploy_role_arn" { value = aws_iam_role.github_deploy.arn }
 
 *Compare the permissions:* on Azure the principal needed Contributor **and** User Access Administrator, because
 Terraform created a role assignment. Here it needs `PowerUserAccess` **and** the right to manage the
-`ecommerce-dev-*` roles. This is wide enough for learning only. A real project would allow much less.
+`ecommerce-dev-*`, `ecommerce-staging-*` and `ecommerce-prod-*` roles. This is wide enough for learning only. A real project would allow much less.
 
 **Find your subject.** Repositories created after July 15, 2026
 [have numbers in the subject](https://docs.github.com/en/actions/reference/security/oidc), so do not guess it:
@@ -126,7 +130,7 @@ github_subjects = ["<what the step printed, but ending in :ref:refs/heads/aws-de
 
 ```powershell
 cd terraform-aws\environments\shared
-terraform plan         # expect: 4 to add
+terraform plan         # expect: 4 to add. If you had the role for dev only: 1 to change
 terraform apply
 terraform output -raw github_deploy_role_arn
 ```
@@ -138,8 +142,28 @@ On GitHub: **Settings → Secrets and variables → Actions → New repository s
 | Secret | Value | Azure name |
 |---|---|---|
 | `AWS_DEPLOY_ROLE_ARN` | the output from 3.3 | (service connection) |
-| `POSTGRES_ADMIN_PASSWORD` | the same password you use on your PC | `postgresAdminPassword` |
-| `JWT_KEY_DEV` | the same key you use on your PC | `jwtKeyDev` |
+| `POSTGRES_ADMIN_PASSWORD` | dev: the same password you use on your PC | `postgresAdminPassword` |
+| `JWT_KEY_DEV` | dev: the same key you use on your PC | `jwtKeyDev` |
+| `POSTGRES_ADMIN_PASSWORD_STAGING` | a new password: 16 or more letters and digits | (Azure had one shared server) |
+| `JWT_KEY_STAGING` | a new random text, 32 or more characters | `jwtKeyStaging` |
+| `POSTGRES_ADMIN_PASSWORD_PROD` | another new password | (Azure had one shared server) |
+| `JWT_KEY_PROD` | another new random text | `jwtKeyProd` |
+
+Use different values for each environment, so that a leaked dev password does not open prod. Save them in your password
+manager, because GitHub never shows a secret again.
+
+You can copy a value without showing it. Run this in PowerShell, **then paste the result (`Ctrl+V`) into GitHub**:
+
+```powershell
+terraform output -raw github_deploy_role_arn | Set-Clipboard      # in environments\shared
+$env:TF_VAR_postgres_admin_password | Set-Clipboard
+$env:TF_VAR_jwt_key | Set-Clipboard
+```
+
+The secret is the **value**, not the text of the command. The role value starts with `arn:aws:iam::`.
+
+If the Settings page says **404**, you are signed in to GitHub with an account that is not an admin of the repository.
+Switch to the account that owns it.
 
 ## 3.5 The workflow
 
@@ -149,7 +173,7 @@ On GitHub: **Settings → Secrets and variables → Actions → New repository s
 name: AWS deploy
 
 # Pushing to aws-applied only checks the code. It never touches AWS, so it can never cost money.
-# Pushing to aws-deploy builds the images and deploys the dev stack.
+# Pushing to aws-deploy builds the images once, then deploys: dev, staging, your approval, prod.
 on:
   push:
     branches: [aws-applied, aws-deploy]
@@ -174,7 +198,7 @@ jobs:
       - name: terraform fmt and validate
         run: |
           terraform fmt -check -recursive terraform-aws
-          for env in shared dev; do
+          for env in shared dev staging prod; do
             terraform -chdir=terraform-aws/environments/$env init -backend=false -input=false
             terraform -chdir=terraform-aws/environments/$env validate
           done
@@ -184,6 +208,31 @@ jobs:
           token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
           jq -rn --arg t "$token" '$t | split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | .sub'
+
+      - name: Check that all secrets are set
+        if: github.ref == 'refs/heads/aws-deploy'
+        env:
+          POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+          POSTGRES_ADMIN_PASSWORD_STAGING: ${{ secrets.POSTGRES_ADMIN_PASSWORD_STAGING }}
+          POSTGRES_ADMIN_PASSWORD_PROD: ${{ secrets.POSTGRES_ADMIN_PASSWORD_PROD }}
+          JWT_KEY_DEV: ${{ secrets.JWT_KEY_DEV }}
+          JWT_KEY_STAGING: ${{ secrets.JWT_KEY_STAGING }}
+          JWT_KEY_PROD: ${{ secrets.JWT_KEY_PROD }}
+        run: |
+          failed=0
+          for name in POSTGRES_ADMIN_PASSWORD POSTGRES_ADMIN_PASSWORD_STAGING POSTGRES_ADMIN_PASSWORD_PROD; do
+            value="${!name}"
+            if [ "${#value}" -lt 8 ] || [[ "$value" == *[/@\"\;[:space:]]* ]]; then
+              echo "::error::Secret $name is missing, too short, or has a symbol that RDS refuses"; failed=1
+            fi
+          done
+          for name in JWT_KEY_DEV JWT_KEY_STAGING JWT_KEY_PROD; do
+            value="${!name}"
+            if [ "${#value}" -lt 32 ]; then
+              echo "::error::Secret $name is missing or shorter than 32 characters"; failed=1
+            fi
+          done
+          exit $failed
 
   build:
     needs: validate
@@ -239,23 +288,159 @@ jobs:
           url=$(terraform output -raw web_url)
           curl --fail --retry 10 --retry-all-errors --retry-delay 5 -sS -o /dev/null "$url/api/product/get-product-list"
           echo "Deployed: $url"
+
+  deploy_staging:
+    needs: deploy_dev
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    concurrency: aws-staging # never two applies at the same time
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - name: terraform apply
+        working-directory: terraform-aws/environments/staging
+        env:
+          TF_VAR_postgres_admin_password: ${{ secrets.POSTGRES_ADMIN_PASSWORD_STAGING }}
+          TF_VAR_jwt_key: ${{ secrets.JWT_KEY_STAGING }}
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve -var "image_tag=$GITHUB_SHA"
+
+      - name: Smoke test
+        working-directory: terraform-aws/environments/staging
+        run: |
+          url=$(terraform output -raw web_url)
+          curl --fail --retry 10 --retry-all-errors --retry-delay 5 -sS -o /dev/null "$url/api/product/get-product-list"
+          echo "Deployed: $url"
+
+  # The pipeline stops here until you click Approve. The rule itself is in GitHub: Settings, Environments, production.
+  approve_prod:
+    needs: deploy_staging
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Approved. Deploying to prod."
+
+  deploy_prod:
+    needs: approve_prod
+    if: github.ref == 'refs/heads/aws-deploy'
+    runs-on: ubuntu-latest
+    concurrency: aws-prod # never two applies at the same time
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+
+      - name: terraform apply
+        working-directory: terraform-aws/environments/prod
+        env:
+          TF_VAR_postgres_admin_password: ${{ secrets.POSTGRES_ADMIN_PASSWORD_PROD }}
+          TF_VAR_jwt_key: ${{ secrets.JWT_KEY_PROD }}
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve -var "image_tag=$GITHUB_SHA"
+
+      - name: Smoke test
+        working-directory: terraform-aws/environments/prod
+        run: |
+          url=$(terraform output -raw web_url)
+          curl --fail --retry 10 --retry-all-errors --retry-delay 5 -sS -o /dev/null "$url/api/product/get-product-list"
+          echo "Deployed: $url"
 ```
 
 The build job uses the same commands you typed in phase 2, section 2.2. It says `docker` and not `podman`, because
-GitHub's machine has Docker ready. The `|` pipe also works there, because it runs in Linux and not in PowerShell. A pipeline is your own steps, run by another machine.
+GitHub's machine has Docker ready. The `|` pipe also works there, because it runs in Linux and not in PowerShell. A
+pipeline is your own steps, run by another machine.
 
-## 3.6 Approvals
+## 3.6 Approval before prod
 
-**Azure:** you could add an Approval check on `ProductionSujon`.
-**AWS:** in GitHub, **Settings → Environments** can require a reviewer, but some plans do not offer that for
-private repositories. If you add `environment:` to a job that signs in to AWS, its subject changes, so update
-`github_subjects` too.
+**Azure:** an Approval check on the production environment. **AWS:** the same idea, in GitHub. **Do this before the first
+push to `aws-deploy`:**
+
+1. On GitHub: **Settings → Environments → New environment**. Name it exactly `production`.
+2. Tick **Required reviewers**, and add your own GitHub account.
+3. Leave **Prevent self-review** off, because you are the only reviewer.
+4. Click **Save protection rules**.
+
+If the environment does not exist, GitHub
+[creates it without any protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
+and the pipeline goes to prod **without asking you**. Required reviewers are free here because the repository is public.
+
+*Why a separate `approve_prod` job:* a job with `environment:` sends a different subject to AWS, so the role would refuse
+it. `approve_prod` only waits for you and never talks to AWS. `deploy_prod` runs after it, with the normal subject.
+
+### The database in staging and prod
+
+The API updates its own database only when `ASPNETCORE_ENVIRONMENT` is `Development`.
+
+| | Azure | AWS |
+|---|---|---|
+| Who updates staging and prod | The pipeline, with `dotnet ef database update` from the agent | A small `migrate` container, inside the network |
+| Why | The agent could reach the Postgres server | The database is private, so GitHub cannot reach it |
+
+The API image now also holds a **migration bundle**, one file that brings a database up to date. This is in
+`src/ProjectMainApp/Project.Endpoint/Dockerfile`, after `dotnet publish`:
+
+```dockerfile
+# Migration bundle: one file that brings a database up to date. Staging and prod run it before the API starts.
+# The value below only lets the tool start the app while building. It is not real and stays in this stage.
+RUN dotnet tool install dotnet-ef --version 9.0.5 --tool-path /tools
+RUN ConnectionStrings__DefaultConnection="Host=build-only" \
+    /tools/dotnet-ef migrations bundle \
+    --project ../Project.Data \
+    --configuration Release \
+    --target-runtime linux-x64 \
+    --output /app/publish/efbundle
+```
+
+With `run_migrations = true`, the ECS task starts `migrate` first. The API starts only if `migrate` succeeds. If it fails,
+the new version never starts, and an older version keeps running. Read its log in the same place as the API log.
 
 ## 3.7 Run it
 
 ```powershell
 git push github aws-applied                 # validate only
-git push github aws-applied:aws-deploy      # validate, build and deploy. This starts paid resources
+git push github aws-applied:aws-deploy      # build, dev, staging, approval, prod. This starts paid resources
+```
+
+**What you will see:** `deploy_dev` updates dev. `deploy_staging` creates a full staging environment (38 resources), which
+takes a while because of the database. Then the run waits. Open the staging address from the **Smoke test** log and
+try the site. If it is good, click **Review deployments**, tick `production`, then **Approve and deploy**. Prod is created
+in the same way (38 resources). If staging is not good, click **Reject** and prod is not touched.
+
+**The branch decides what happens.** A run on `aws-applied` always skips `build` and `deploy_dev`, and running it again
+does not change that. Only a run on `aws-deploy` deploys.
+
+**The push must contain a changed file outside `docs/`.** This surprised us the first time. We pushed `aws-deploy` as a
+new branch with exactly the same commits as `aws-applied`, and nothing deployed. The workflow has `paths-ignore`, and
+[GitHub does not run it when no files changed](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
+After one new commit on `aws-deploy`, it deployed.
+
+To deploy again **without** a change, for example after `terraform destroy`: open **Actions**, choose the last run on
+`aws-deploy`, then **Re-run all jobs**.
+
+**Keep the two branches together.** Work and commit on `aws-applied`, and use `aws-deploy` only to deploy. If you
+committed directly on `aws-deploy`, bring that commit back, or the next push is rejected:
+
+```powershell
+git switch aws-applied
+git merge aws-deploy
+git push github aws-applied
 ```
 
 On a PC where GitHub is named `origin`, write `origin` instead of `github`.
@@ -263,20 +448,27 @@ On a PC where GitHub is named `origin`, write `origin` instead of `github`.
 | Symptom | Cause |
 |---|---|
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The subject in the trust policy is not exactly what GitHub sends (3.3) |
-| `AccessDenied` on `iam:...` | The role name does not start with `ecommerce-dev-` |
+| Nothing deploys after a push to `aws-deploy` | No changed files outside `docs/` in that push (see above) |
+| `build` and `deploy_dev` are skipped | The run is on `aws-applied` |
+| There is no **Run workflow** button | It needs `workflow_dispatch` in the file, and the file on the default branch (`main`). We do not use it |
+| `AccessDenied` on `iam:...` | Run `terraform apply` in `shared`. The role must allow `ecommerce-dev-*`, `ecommerce-staging-*` and `ecommerce-prod-*` |
+| `validate` says a secret is missing | Add it in 3.4 with exactly that name |
+| Staging or prod waits a long time on `ecommerce-api-...` | Read the `migrate` log: `aws logs tail /ecs/ecommerce-api-staging --since 20m` |
+| Prod started without asking | The `production` environment had no required reviewer (3.6) |
 | `Error acquiring the state lock` | Another apply is running, or one died: `terraform force-unlock <id>` |
 | Terraform wants to change the database password | The GitHub secret and the one on your PC are different |
 
 ## 3.8 Before you stop, and done when
 
-- A push to `aws-deploy` finished green, and the smoke test passed.
+- A push to `aws-deploy` finished green in dev, staging and prod, and the pipeline waited for your approval.
+- All three sites run the same image tag.
 - `aws ecr list-images --repository-name ecommerceapp-api` shows an image with the commit id.
 - No AWS access key exists in GitHub.
 
-```powershell
-cd terraform-aws\environments\dev
-terraform destroy      # works from your PC, because the state is shared
-```
+**Destroy all three.** Together they cost about $0.38 an hour. The commands are in
+[05-teardown.md](05-teardown.md), section 5.1. They work from your PC, because the state is in S3.
+
+After that, **every new push to `aws-deploy` creates dev and staging again**, and they cost money until you destroy them.
 
 A manual `terraform apply` uses `image_tag = "1"`, so it puts the first image back. To keep the pipeline's image,
 add `-var image_tag=<commit id>`. Azure had the same trap.
@@ -284,5 +476,7 @@ add `-var image_tag=<commit id>`. Azure had the same trap.
 Next: [04-kubernetes-local-and-eks.md](04-kubernetes-local-and-eks.md).
 
 ## My notes
+
+- 2026-12-30: the first deployment from `aws-deploy` was successful.
 
 <!-- Errors and fixes, in your own words. -->
