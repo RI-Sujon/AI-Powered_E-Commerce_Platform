@@ -430,7 +430,18 @@ git push github aws-applied:aws-deploy      # build, dev, staging, approval, pro
 4. If staging is good, click **Review deployments**, tick `production`, then **Approve and deploy**. Prod is created with
    its own network and database server (38 resources). If staging is not good, click **Reject**, and prod is not touched.
 
+After the [Bedrock extra](extra-bedrock-ai.md), each environment has one more: 39, 29 and 39.
+
 All three can run at the same time.
+
+**Never cancel a run while a `deploy_...` job is working.** GitHub gives a cancelled job only a few seconds, so Terraform may
+not finish or save its state. Then the resources exist and cost money, but Terraform does not know them. This happened to us
+on 2026-12-31. If you pushed by mistake:
+
+- Only `validate` or `build` is running: you can cancel safely.
+- A `deploy_...` job is running: let the run continue to `approve_prod`, click **Reject**, then destroy staging and dev
+  normally. An hour of dev and staging costs about $0.22, and that is easier than cleaning up by hand.
+- You already cancelled: follow [05-teardown.md](05-teardown.md), section 5.6.
 
 **The branch decides what happens.** A run on `aws-applied` always skips `build` and `deploy_dev`, and running it again
 does not change that. Only a run on `aws-deploy` deploys.
@@ -469,7 +480,8 @@ On a PC where GitHub is named `origin`, write `origin` instead of `github`.
 | `deploy_staging` says `no matching EC2 VPC found`, or cannot find the database `ecommerce-dev` | Dev does not exist. Staging needs dev's network and server, so deploy dev first |
 | `InstanceQuotaExceeded: You reached the maximum number of instances available with free plan accounts` | Two database servers already exist, so AWS refuses a third. See below |
 | Prod started without asking | The `production` environment had no required reviewer (3.6) |
-| `Error acquiring the state lock` | Look at `Who`. `runner@...` is the pipeline: wait until its run has ended. If the run was cancelled, the lock stays behind. Only then: `terraform force-unlock <id>` |
+| `Error acquiring the state lock` | Look at `Who`. `runner@...` is the pipeline: wait until its run has ended. If the run was cancelled, the lock stays behind. Only then: `terraform force-unlock <id>`, and read [05-teardown.md](05-teardown.md), section 5.6 |
+| `... already exists`, for a role, load balancer, log group or secret | An earlier run was cancelled, and Terraform lost track of what it made. See [05-teardown.md](05-teardown.md), section 5.6 |
 | Terraform wants to change the database password | The GitHub secret and the one on your PC are different |
 
 **About `InstanceQuotaExceeded`:** this happened to us in `deploy_prod` on 2026-12-31. At that time dev, staging and prod
@@ -506,5 +518,7 @@ Next: [04-kubernetes-local-and-eks.md](04-kubernetes-local-and-eks.md).
 - 2026-12-31: staging worked and the approval worked. Prod stopped at the Free plan database limit, so dev and staging
   now share one database server.
 - 2026-12-31: **phase 3 done.** With the shared server, the pipeline was successful.
+- 2026-12-31: a push by mistake started `deploy_dev`, and we cancelled it. The state of dev was empty afterwards, so
+  `terraform destroy` found nothing, and the parts had to be deleted by hand.
 
 <!-- Errors and fixes, in your own words. -->

@@ -85,6 +85,7 @@ Before you leave a PC: destroy what costs money, then commit and push. When you 
 
 - The Terraform here passed `terraform validate` and an offline plan with Terraform 1.15.8 and AWS provider
   6.75.0 on 2026-12-30. The Kubernetes overlay was rendered with `kubectl kustomize`. **Phases 1 to 4 have also
-  worked on real AWS.** The Bedrock extra was tested only against a fake Bedrock so far, so expect to fix something there,
+  worked on real AWS.** The Bedrock extra was
+  tested by hand on the PC and in dev on AWS, but not yet in staging, prod or the pipeline. Expect to fix something there,
   and write down what you changed.
 - Left running, these resources use up your credits. Read phase 0 first.

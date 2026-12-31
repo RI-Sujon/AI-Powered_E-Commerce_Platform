@@ -314,7 +314,7 @@ To use another chat model, add `chat_model = "..."` to `module "bedrock"`.
 *Why the task role and not the execution role:* your code calls Bedrock while it runs. The execution role is only for ECS
 itself, to pull the image and read the secrets.
 
-**Commit and deploy.** Now the push to `aws-deploy` is on purpose. It creates dev and staging, about $0.22 an hour:
+**Commit first.** This is free, because `aws-applied` only validates:
 
 ```powershell
 cd E:\Doom\ECommerceProject
@@ -322,7 +322,75 @@ git switch aws-applied
 git add src docs terraform-aws
 git status                                      # no tfstate or tfplan files
 git commit -m "Extra: AI on Amazon Bedrock"
-git push github aws-applied                     # free: validate only
+git push github aws-applied
+```
+
+Then choose one way to deploy:
+
+| | Quick way | Full way |
+|---|---|---|
+| What runs | Only dev, by hand | The pipeline: dev and staging |
+| It proves | The app's role can call Bedrock | The same, and that the pipeline works with it |
+| Cost | About $0.13 an hour | About $0.22 an hour |
+
+### Quick way: only dev, by hand
+
+Use one new PowerShell window for everything, and keep it open until dev is destroyed.
+
+**1. Build and push new images.** The images from before this phase do not have the Bedrock code:
+
+```powershell
+$env:AWS_PROFILE = 'learn'
+podman machine start                 # if it is not running
+cd E:\Doom\ECommerceProject\src\ProjectMainApp
+$acct = aws sts get-caller-identity --query Account --output text
+$reg = "$acct.dkr.ecr.ap-south-1.amazonaws.com"
+$pw = aws ecr get-login-password
+podman login --username AWS --password $pw $reg
+Remove-Variable pw
+podman build --format docker -f Project.Endpoint/Dockerfile -t "$reg/ecommerceapp-api:bedrock" .
+podman build --format docker -f Project.Web/Dockerfile      -t "$reg/ecommerceapp-web:bedrock" .
+podman push "$reg/ecommerceapp-api:bedrock"
+podman push "$reg/ecommerceapp-web:bedrock"
+```
+
+Continue only if both pushes finished without an error.
+
+**2. Create dev. Costs start here.** The two long lines make random passwords, for this test only:
+
+```powershell
+$env:TF_VAR_image_tag = 'bedrock'
+$env:TF_VAR_postgres_admin_password = -join ((48..57)+(97..122) | Get-Random -Count 24 | ForEach-Object {[char]$_})
+$env:TF_VAR_jwt_key = -join ((48..57)+(97..122) | Get-Random -Count 36 | ForEach-Object {[char]$_})
+cd E:\Doom\ECommerceProject\terraform-aws\environments\dev
+terraform init
+terraform apply                      # type yes only if it says 39 to add
+```
+
+Do not press `Ctrl+C` or close the window while it works, or you can get the problem in
+[05-teardown.md](05-teardown.md), section 5.6.
+
+**3. Test:**
+
+```powershell
+$url = terraform output -raw web_url
+curl.exe "$url/ai/selftest"          # "ok":true and "embeddingDimensions":1536
+```
+
+This one call uses both models. The app has no key and no sign-in on AWS, so a good answer means that its **task role** gives
+it access. On Azure, that was the managed identity.
+
+**4. Destroy dev in the same window:**
+
+```powershell
+terraform destroy
+aws rds describe-db-instances --query "DBInstances[].DBInstanceIdentifier"             # []
+aws elbv2 describe-load-balancers --query "LoadBalancers[].LoadBalancerName"           # []
+```
+
+### Full way: the pipeline
+
+```powershell
 git push github aws-applied:aws-deploy          # PAID: builds the image, then creates dev and staging
 ```
 
@@ -331,7 +399,8 @@ Expect 39 resources for dev and 29 for staging, one more each than in phase 3. T
 1. Open `<dev address>/ai/selftest`. `"ok":true` means that the task role works.
 2. Register, make yourself admin ([phase 2, section 2.5](02-terraform.md)), and add some products.
 3. Test the three features from E.3.
-4. At `approve_prod`, click **Reject**. Prod would show nothing new.
+4. At `approve_prod`, click **Reject**. Prod would show nothing new. Do not cancel the run before that
+   ([phase 3, section 3.7](03-github-actions-pipeline.md)).
 5. **Destroy staging, then dev** ([05-teardown.md](05-teardown.md), section 5.1).
 
 | Symptom | Cause |
@@ -352,7 +421,8 @@ a real project. The Azure doc says the same.
 | Titan Text Embeddings V2 | About $0.02 for 1 million tokens |
 | One assistant answer | About $0.0002 |
 | E.1 and E.3 together | Less than $0.01 |
-| E.4, dev and staging for 2 hours | About $0.45, almost all for the servers |
+| E.4 quick way, dev for 1 hour | About $0.13, almost all for the servers |
+| E.4 full way, dev and staging for 2 hours | About $0.45, almost all for the servers |
 
 A **token** is a piece of a word. The model prices are US prices from [this overview](https://cloudburn.io/blog/amazon-bedrock-pricing),
 so Mumbai can be a little different. The official list is [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/). There is
@@ -362,11 +432,16 @@ nothing to destroy in Bedrock itself: with no calls, it costs nothing.
 
 - The two calls in E.1 worked.
 - All three AI features worked on your PC with Bedrock.
-- `/ai/selftest` worked on AWS with the task role, and you destroyed staging and dev.
+- `/ai/selftest` worked on AWS with the task role (quick or full way), and you destroyed everything you created.
 - You can say what replaced the Azure OpenAI account, the deployments and the role assignment.
 
 Next: [05-teardown.md](05-teardown.md), then [06-self-test.md](06-self-test.md).
 
 ## My notes
+
+- 2026-12-31: E.1 worked, so Bedrock is open for our Free plan account, with both models.
+- 2026-12-31: E.3 done, after the sign-in fix with the profile `learn-app`.
+- 2026-12-31: E.4 tested the quick way, with only dev. Staging, prod and the pipeline have not run with Bedrock yet.
+- Dev destroyed, and both lists in E.4 empty: <!-- write the date here when you have checked it -->
 
 <!-- Errors and fixes, in your own words. -->

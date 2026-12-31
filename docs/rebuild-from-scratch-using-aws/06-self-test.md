@@ -10,7 +10,7 @@ Do a section some time after you study it, not at once. Say the **Azure** answer
 2. On Azure you had four state storage accounts. How does one bucket keep the environments apart?
 3. What did a resource group give you that AWS does not? What do you do instead?
 4. What is the difference between a trust policy and a permission policy?
-5. Execution role or task role: which one pulls the image? Which one will call Bedrock?
+5. Execution role or task role: which one pulls the image? Which one calls Bedrock?
 6. Which AWS role is most like the managed identity of your Container App?
 7. What makes a subnet "public"?
 8. The API task has a public IP address. Why can a stranger still not reach it on port 8080?
@@ -24,6 +24,8 @@ Do a section some time after you study it, not at once. Say the **Azure** answer
 16. Why must the Ingress and the PVC be deleted before `terraform destroy`?
 17. Which costs more while idle: EKS with no pods, or AKS with no pods? Why?
 18. Name four things in this project that cost money while idle.
+19. What replaced the Azure OpenAI account, the two deployments and the role assignment?
+20. Why must you not cancel a pipeline run while it deploys? What do you do instead?
 
 ## B. "Type it blind" drills
 
