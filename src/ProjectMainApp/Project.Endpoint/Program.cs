@@ -138,7 +138,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddManagersDependencyGroup();
-builder.Services.AddAiDependencyGroup(builder.Configuration); // IChatClient + IEmbeddingGenerator (Azure OpenAI)
+builder.Services.AddAiDependencyGroup(builder.Configuration); // IChatClient + IEmbeddingGenerator (Azure OpenAI or Bedrock)
 builder.Services.AddMemoryCache(); // singleton cache for AI responses (ProductCopyService)
 
 var redisConnectionString = builder.Configuration["Redis:ConnectionString"]
@@ -278,7 +278,7 @@ app.MapHealthChecks("/health"); // checks Postgres connectivity (AddNpgSql) - us
 app.MapGet("/health/live", () => Results.Ok("Alive"));
 
 // --- AI wiring self-test (Phase 3) ---------------------------------------------------
-// Confirms the app can reach Azure OpenAI with its managed identity. Costs a fraction of a
+// Confirms the app can reach the AI provider (Azure OpenAI or Amazon Bedrock) without a key. Costs a fraction of a
 // cent per call (one embedding + a ~5-token chat completion).
 // TODO(phase 7): gate behind admin auth or remove before real production traffic.
 app.MapGet("/ai/selftest", async (HttpContext ctx) =>
@@ -288,7 +288,7 @@ app.MapGet("/ai/selftest", async (HttpContext ctx) =>
 
     if (chat is null || embeddings is null)
         return Results.Json(
-            new { ok = false, reason = "AzureOpenAI:Endpoint not configured" },
+            new { ok = false, reason = "No AI provider configured. Set Ai:Provider to Bedrock, or set AzureOpenAI:Endpoint" },
             statusCode: StatusCodes.Status503ServiceUnavailable);
 
     var vector = await embeddings.GenerateVectorAsync("waterproof hiking jacket");

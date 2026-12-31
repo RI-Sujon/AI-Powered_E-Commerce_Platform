@@ -65,8 +65,8 @@ A reference to keep open beside the other docs. The Azure side comes from this r
 | App secrets | Secrets inside the Container App. Key Vault `ecommerce-kv-rabiuru` was also there | Secrets Manager | 2 |
 | Database updates in staging and prod | `dotnet ef database update` in the pipeline | A `migrate` container that runs before the API. In staging, `create-db` runs before it | 3 |
 | Cache | Azure Cache for Redis, `ecommerce-redis-dev` | Not used. The API falls back to memory. The AWS service is ElastiCache | – |
-| AI chat | Azure OpenAI, `gpt-4.1-mini` | Amazon Bedrock. Model not chosen yet | Extra |
-| AI embeddings | Azure OpenAI, `text-embedding-3-small` | Amazon Bedrock. Planned: Titan Text Embeddings V2 | Extra |
+| AI chat | Azure OpenAI, `gpt-4.1-mini` | Amazon Bedrock, Amazon Nova Lite | Extra |
+| AI embeddings | Azure OpenAI, `text-embedding-3-small` | Amazon Bedrock, Titan Text Embeddings V2 | Extra |
 
 ## 6. Kubernetes
 

@@ -34,7 +34,7 @@ namespace Project.Application.Service
             _ctx = ctx;
             _products = products;
             _cache = cache; // singleton IMemoryCache - shared across requests (unlike ICacheProvider)
-            // Optional dependency: null when AzureOpenAI:Endpoint isn't configured (see AiDependencyGroup).
+            // Optional dependency: null when no AI provider is configured (see AiDependencyGroup).
             _chat = serviceProvider.GetService<IChatClient>();
         }
 
@@ -45,7 +45,7 @@ namespace Project.Application.Service
         {
             if (_chat is null)
                 throw new AiUnavailableException(
-                    "Azure OpenAI is not configured for this environment, so descriptions can't be generated.");
+                    "AI is not configured for this environment, so descriptions can't be generated.");
 
             // Throws KeyNotFoundException (-> 404) if the product doesn't exist.
             var product = await _products.GetProductById(productId);

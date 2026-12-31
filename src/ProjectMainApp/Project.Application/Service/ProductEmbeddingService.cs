@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Pgvector;
 using Pgvector.EntityFrameworkCore;
+using Project.Application.Ai;
 using Project.Application.Service.Defination;
 using Project.Core;
 using Project.Object.Entities;
@@ -32,7 +33,7 @@ namespace Project.Application.Service
         {
             _db = db;
             _ctx = ctx;
-            _model = config["AzureOpenAI:EmbeddingDeployment"] ?? "embeddings";
+            _model = AiSettings.EmbeddingModel(config);
             _embeddings = serviceProvider.GetService<IEmbeddingGenerator<string, Embedding<float>>>();
         }
 
@@ -56,8 +57,8 @@ namespace Project.Application.Service
             var hash = Hash(text);
 
             var existing = await _db.ProductEmbeddings.FindAsync(new object[] { productId }, cancellationToken);
-            if (existing is { Embedding: not null } && existing.SourceHash == hash)
-                return true; // text unchanged - nothing to spend tokens on
+            if (existing is { Embedding: not null } && existing.SourceHash == hash && existing.Model == _model)
+                return true; // text and model unchanged - nothing to spend tokens on
 
             var vector = new Vector(await _embeddings.GenerateVectorAsync(text, cancellationToken: cancellationToken));
             Apply(existing, productId, vector, hash);
@@ -73,11 +74,12 @@ namespace Project.Application.Service
 
             var rows = await ProductTextQuery().ToListAsync(cancellationToken);
             var currentHashes = await _db.ProductEmbeddings
-                .ToDictionaryAsync(e => e.ProductId, e => e.SourceHash, cancellationToken);
+                .ToDictionaryAsync(e => e.ProductId, e => (e.SourceHash, e.Model), cancellationToken);
 
             var stale = rows
                 .Select(r => (row: r, text: BuildText(r)))
-                .Where(x => !currentHashes.TryGetValue(x.row.Id, out var h) || h != Hash(x.text))
+                // Vectors from two different models can't be compared, so a new model means new vectors.
+                .Where(x => !currentHashes.TryGetValue(x.row.Id, out var h) || h != (Hash(x.text), _model))
                 .ToList();
 
             if (stale.Count == 0)
@@ -105,7 +107,7 @@ namespace Project.Application.Service
             if (string.IsNullOrWhiteSpace(query))
                 throw new ArgumentException("Search query must not be empty.");
             if (_embeddings is null)
-                throw new AiUnavailableException("Semantic search is unavailable: Azure OpenAI is not configured.");
+                throw new AiUnavailableException("Semantic search is unavailable: AI is not configured.");
 
             take = Math.Clamp(take, 1, 50);
             var queryVector = new Vector(await _embeddings.GenerateVectorAsync(query, cancellationToken: cancellationToken));

@@ -13,7 +13,7 @@ Every step says what you did on **Azure** first, then the **AWS** version, so yo
 | 2 | [02-terraform.md](02-terraform.md) | [02](../rebuild-from-scratch/02-terraform.md) | Image registry, network, database and the app, all from Terraform |
 | 3 | [03-github-actions-pipeline.md](03-github-actions-pipeline.md) | [03](../rebuild-from-scratch/03-azure-devops-pipeline.md) | A pipeline that signs in to AWS without a stored key |
 | 4 | [04-kubernetes-local-and-eks.md](04-kubernetes-local-and-eks.md) | [04](../rebuild-from-scratch/04-kubernetes-local-and-aks.md) | The stack on a local cluster, then on EKS |
-| Extra | AI on Amazon Bedrock, after phase 4. Not written yet | [ai-integration](../ai-integration/README.md) | The AI features on AWS |
+| Extra | [extra-bedrock-ai.md](extra-bedrock-ai.md), after phase 4 | [ai-integration](../ai-integration/README.md) | The AI features on AWS |
 | 5 | [05-teardown.md](05-teardown.md) | [05](../rebuild-from-scratch/05-teardown.md) | Everything deleted and checked, $0 running |
 | 6 | [06-self-test.md](06-self-test.md) | [06](../rebuild-from-scratch/06-self-test.md) | Proof that you remember it |
 
@@ -84,6 +84,7 @@ Before you leave a PC: destroy what costs money, then commit and push. When you 
 ## Honest warnings
 
 - The Terraform here passed `terraform validate` and an offline plan with Terraform 1.15.8 and AWS provider
-  6.75.0 on 2026-12-30. The Kubernetes overlay was rendered with `kubectl kustomize`. **Phases 1, 2 and 3 have
-  also worked on real AWS.** Phase 4 has not run on AWS yet, so expect to fix something, and write down what you changed.
+  6.75.0 on 2026-12-30. The Kubernetes overlay was rendered with `kubectl kustomize`. **Phases 1 to 4 have also
+  worked on real AWS.** The Bedrock extra was tested only against a fake Bedrock so far, so expect to fix something there,
+  and write down what you changed.
 - Left running, these resources use up your credits. Read phase 0 first.

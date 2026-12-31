@@ -52,7 +52,7 @@ namespace Project.Application.Service
         {
             // Validate eagerly - before the caller starts writing the response stream.
             if (_chat is null)
-                throw new AiUnavailableException("The assistant is unavailable: Azure OpenAI is not configured.");
+                throw new AiUnavailableException("The assistant is unavailable: AI is not configured.");
             if (messages is null || messages.Count == 0)
                 throw new ArgumentException("At least one message is required.");
             if (!string.Equals(messages[^1].Role, "user", StringComparison.OrdinalIgnoreCase))

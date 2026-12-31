@@ -29,6 +29,13 @@
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.10.0" />
     <PackageReference Include="Azure.AI.OpenAI" Version="2.1.0" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
+
+    <!-- The same abstractions on AWS: Amazon Bedrock. Keyless too: the task's IAM role on ECS, `aws login`
+         on your PC. Signin is what lets the SDK read an `aws login` profile. -->
+    <PackageReference Include="AWSSDK.BedrockRuntime" Version="4.0.101.18" />
+    <PackageReference Include="AWSSDK.Extensions.Bedrock.MEAI" Version="4.0.101.8" />
+    <PackageReference Include="AWSSDK.Signin" Version="4.0.103.1" />
+
     <PackageReference Include="Pgvector" Version="0.3.2" />
     <PackageReference Include="Pgvector.EntityFrameworkCore" Version="0.3.0" />
   </ItemGroup>

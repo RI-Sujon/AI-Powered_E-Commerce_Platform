@@ -452,6 +452,9 @@ git merge aws-deploy
 git push github aws-applied
 ```
 
+**You do not have to push `aws-deploy` to keep it equal.** Every push to it with a change outside `docs/` starts paid
+resources. The branch on GitHub may stay behind until you want to deploy.
+
 On a PC where GitHub is named `origin`, write `origin` instead of `github`.
 
 | Symptom | Cause |
@@ -466,7 +469,7 @@ On a PC where GitHub is named `origin`, write `origin` instead of `github`.
 | `deploy_staging` says `no matching EC2 VPC found`, or cannot find the database `ecommerce-dev` | Dev does not exist. Staging needs dev's network and server, so deploy dev first |
 | `InstanceQuotaExceeded: You reached the maximum number of instances available with free plan accounts` | Two database servers already exist, so AWS refuses a third. See below |
 | Prod started without asking | The `production` environment had no required reviewer (3.6) |
-| `Error acquiring the state lock` | Another apply is running, or one died: `terraform force-unlock <id>` |
+| `Error acquiring the state lock` | Look at `Who`. `runner@...` is the pipeline: wait until its run has ended. If the run was cancelled, the lock stays behind. Only then: `terraform force-unlock <id>` |
 | Terraform wants to change the database password | The GitHub secret and the one on your PC are different |
 
 **About `InstanceQuotaExceeded`:** this happened to us in `deploy_prod` on 2026-12-31. At that time dev, staging and prod

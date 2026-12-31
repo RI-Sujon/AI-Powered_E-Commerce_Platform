@@ -32,6 +32,13 @@ resource "aws_lb_listener" "http" {
   }
 }
 
+# AI: lets the API call Amazon Bedrock, and tells it which models to use.
+module "bedrock" {
+  source       = "../../modules/bedrock"
+  region       = data.aws_region.current.region
+  task_role_id = aws_iam_role.api_task.id
+}
+
 module "api" {
   source             = "../../modules/ecs-service"
   name               = "ecommerce-api-staging"
@@ -52,12 +59,12 @@ module "api" {
   admin_connection_secret_arn = data.aws_secretsmanager_secret.dev_admin_connection.arn
   run_migrations              = true
 
-  env_vars = {
+  env_vars = merge(module.bedrock.env_vars, {
     ASPNETCORE_ENVIRONMENT = "Staging"
     Jwt__Issuer            = "ECommerceProject"
     Jwt__Audience          = "ECommerceProjectUsers"
     Jwt__ExpiryMinutes     = "60"
-  }
+  })
 
   secrets = { for name, version in aws_secretsmanager_secret_version.app : name => version.secret_arn }
 

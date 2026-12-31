@@ -390,4 +390,9 @@ Next: [05-teardown.md](05-teardown.md).
 
 ## My notes
 
+- 2026-12-31: **phase 4 done.** The cluster, the app and the tests in B.4 worked, so EKS runs on the Free plan. The cluster was
+  destroyed the same day.
+- 2026-12-31: the phase 4 commit was also pushed to `aws-deploy`, so the pipeline started to create dev. Push to `aws-deploy`
+  only when you want to deploy.
+
 <!-- Errors and fixes, in your own words. -->
