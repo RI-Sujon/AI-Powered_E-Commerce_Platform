@@ -28,6 +28,18 @@ variable "run_migrations" {
   description = "Run the migration bundle from the same image before the app starts"
 }
 
+variable "create_database" {
+  type        = bool
+  default     = false
+  description = "Create the app's database and user on a shared server first. Use it together with run_migrations"
+}
+
+variable "admin_connection_secret_arn" {
+  type        = string
+  default     = null
+  description = "Secret with the admin connection string of the shared server. Needed when create_database is true"
+}
+
 variable "env_vars" {
   type    = map(string)
   default = {}

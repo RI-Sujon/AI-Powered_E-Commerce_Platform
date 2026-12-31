@@ -21,11 +21,19 @@ terraform "-chdir=prod" init
 terraform "-chdir=prod" destroy             # check the plan, then type yes
 terraform "-chdir=staging" init
 terraform "-chdir=staging" destroy
-terraform "-chdir=dev" destroy
+terraform "-chdir=dev" destroy              # always last
 ```
 
-Skip an environment that you did not create. First check on GitHub that no pipeline run is still working or waiting for
-approval. Reject a waiting run, or it can create prod again.
+**The order matters: dev is last.** Staging uses dev's network and database server. If you destroy dev first, staging's
+database is deleted with it, and then the destroy gets stuck, because staging's apps are still inside dev's network.
+Staging also cannot be destroyed normally afterwards, because its Terraform looks for dev's server.
+
+
+Skip an environment that you did not create or already destroyed. First check on GitHub that no pipeline run is still
+working or waiting for approval. Reject a waiting run, or it can create prod again.
+
+*If you destroy only staging,* the database `ecommercedb_staging` stays on dev's server, with its data. The next deployment
+uses it again.
 
 Close this PowerShell window afterwards, so that the fake values are not used by the next `apply`.
 
@@ -73,7 +81,7 @@ aws logout --profile learn
 podman system prune                   # optional. It removes unused images and containers
 ```
 
-Also delete the three GitHub repository secrets and the `aws-deploy` branch.
+Also delete the GitHub repository secrets, the `production` environment and the `aws-deploy` branch.
 
 ## My notes
 

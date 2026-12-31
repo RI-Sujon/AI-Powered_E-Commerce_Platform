@@ -579,6 +579,18 @@ variable "run_migrations" {
   description = "Run the migration bundle from the same image before the app starts"
 }
 
+variable "create_database" {
+  type        = bool
+  default     = false
+  description = "Create the app's database and user on a shared server first. Use it together with run_migrations"
+}
+
+variable "admin_connection_secret_arn" {
+  type        = string
+  default     = null
+  description = "Secret with the admin connection string of the shared server. Needed when create_database is true"
+}
+
 variable "env_vars" {
   type    = map(string)
   default = {}
@@ -608,7 +620,21 @@ locals {
     "awslogs-stream-prefix" = "app"
   }
 
-  # Runs first, updates the database, and stops. If it fails, the app does not start and the old version stays.
+  # Only for an app that shares a database server: creates the app's own database and user on it, and stops.
+  # It is the only container that gets the admin connection.
+  create_db_container = {
+    name             = "create-db"
+    image            = "public.ecr.aws/docker/library/postgres:16-alpine" # has psql, the PostgreSQL command line
+    essential        = false
+    entryPoint       = ["/bin/sh", "-c"]
+    command          = [replace(file("${path.module}/create-db.sh"), "\r", "")]
+    secrets          = concat(local.secrets, [{ name = "ADMIN_CONNECTION", valueFrom = coalesce(var.admin_connection_secret_arn, "unused") }])
+    logConfiguration = { logDriver = "awslogs", options = local.log_options }
+  }
+
+  wait_for_create_db = { dependsOn = [{ containerName = "create-db", condition = "SUCCESS" }] }
+
+  # Runs before the app, updates the database, and stops. If it fails, the app does not start and the old version stays.
   migrate_container = {
     name             = "migrate"
     image            = var.image
@@ -633,7 +659,8 @@ resource "aws_ecs_task_definition" "this" {
   task_role_arn            = var.task_role_arn
 
   container_definitions = jsonencode(concat(
-    [for c in [local.migrate_container] : c if var.run_migrations],
+    [for c in [local.create_db_container] : c if var.create_database],
+    [for c in [local.migrate_container] : merge(c, { for k, v in local.wait_for_create_db : k => v if var.create_database }) if var.run_migrations],
     [merge(
       {
         name             = var.name
@@ -704,6 +731,41 @@ resource "aws_ecs_service" "this" {
 
   depends_on = [aws_lb_listener_rule.this]
 }
+```
+
+`terraform-aws/modules/ecs-service/create-db.sh`. Only staging uses it (section 2.6), but the file must exist for every
+environment, because `main.tf` reads it:
+
+```bash
+# Creates one database, with its own user, on a server that already exists. Safe to run again and again.
+set -eu
+
+# Reads one value from a connection string, for example Host from "Host=a;Database=b;..."
+get() { printf '%s' "$1" | tr ';' '\n' | sed -n "s/^$2=//p"; }
+
+# Sign in as the server admin...
+export PGHOST="$(get "$ADMIN_CONNECTION" Host)"
+export PGUSER="$(get "$ADMIN_CONNECTION" Username)"
+export PGPASSWORD="$(get "$ADMIN_CONNECTION" Password)"
+export PGSSLMODE=require
+
+# ...and create what the app's own connection string asks for.
+export NEW_DB="$(get "$ConnectionStrings__DefaultConnection" Database)"
+export NEW_USER="$(get "$ConnectionStrings__DefaultConnection" Username)"
+export NEW_PASSWORD="$(get "$ConnectionStrings__DefaultConnection" Password)"
+
+psql -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+\getenv db NEW_DB
+\getenv usr NEW_USER
+\getenv pw NEW_PASSWORD
+SELECT format('CREATE ROLE %I LOGIN', :'usr') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'usr') \gexec
+ALTER ROLE :"usr" PASSWORD :'pw';
+GRANT :"usr" TO CURRENT_USER;
+SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'usr') WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db') \gexec
+\connect :db
+CREATE EXTENSION IF NOT EXISTS vector;
+SQL
+echo "Database $NEW_DB is ready"
 ```
 
 `terraform-aws/environments/dev/app.tf`:
@@ -879,21 +941,171 @@ SELECT "Id", "Email", "Role" FROM "Users";
 ## 2.6 `staging` and `prod`
 
 **Azure:** two more folders, almost the same as `dev`. They shared one Postgres server and one Container Apps environment.
-**AWS:** the same two folders, `environments/staging` and `environments/prod`. Each one is **complete and separate**: its
-own network, database, load balancer and apps. A mistake in staging cannot touch prod.
+**AWS:** the same two folders, `environments/staging` and `environments/prod`. The Free plan refused a third database
+server, so we have two:
 
-The pipeline creates them in phase 3, so do not apply them from your PC. They are copies of `dev` with these changes:
+```text
+dev's network                                              prod's network
+  dev apps      ──> database ecommercedb_dev      ┐          prod apps ──> server ecommerce-prod
+  staging apps  ──> database ecommercedb_staging  ┘                          database ecommercedb_prod
+                    both on the server ecommerce-dev
+```
+
+*Why prod is alone:* a mistake in dev or staging cannot touch prod's data. Many companies save money the same way: they
+share small servers for testing, and keep prod separate.
+*The price of sharing:* if dev's server is down, staging is down too. And **dev must be destroyed last** (phase 5).
+
+The pipeline creates staging and prod in phase 3, so do not apply them from your PC. Start with copies of `dev`, and make
+these changes:
 
 | In | `dev` | `staging` | `prod` |
 |---|---|---|---|
 | State `key` in `providers.tf` | `dev/...` | `staging/...` | `prod/...` |
 | All names | `ecommerce-dev` | `ecommerce-staging` | `ecommerce-prod` |
+| Network and database server | its own | **dev's** | its own |
 | Database name | `ecommercedb_dev` | `ecommercedb_staging` | `ecommercedb_prod` |
+| Database user of the app | `postgres` | `ecommerce_staging` | `postgres` |
 | `ASPNETCORE_ENVIRONMENT` | `Development` | `Staging` | `Production` |
 | `run_migrations` for the API | not set | `true` | `true` |
+| `create_database` for the API | not set | `true` | not set |
 
-*Same network range in all three (`10.0.0.0/16`):* that is fine, because the networks are not connected. Companies that
-connect their networks give each one a different range.
+### How staging uses dev's server
+
+**1. The network.** The server is private, so staging's apps must be inside dev's network. `data` blocks find that network.
+They only read, like the `data` block for the shared ACR on Azure. `environments/staging/network.tf`:
+
+```hcl
+# Staging lives in dev's network, because the shared database is private and only reachable from there.
+# "data" only reads: this stack can never change or delete dev's network.
+data "aws_vpc" "dev" {
+  tags = { Name = "ecommerce-dev" }
+}
+
+data "aws_subnets" "dev" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.dev.id]
+  }
+}
+
+# Security groups: a chain where each link accepts traffic only from the one before it.
+resource "aws_security_group" "alb" {
+  name   = "ecommerce-staging-alb"
+  vpc_id = data.aws_vpc.dev.id
+}
+
+resource "aws_security_group" "app" {
+  name   = "ecommerce-staging-app"
+  vpc_id = data.aws_vpc.dev.id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_from_internet" {
+  security_group_id = aws_security_group.alb.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+}
+
+resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
+  security_group_id            = aws_security_group.app.id
+  referenced_security_group_id = aws_security_group.alb.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8080
+  to_port                      = 8080
+}
+
+# One extra rule on dev's database firewall: staging's app may connect too. Destroying staging removes it again.
+resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
+  security_group_id            = data.aws_security_group.dev_db.id
+  referenced_security_group_id = aws_security_group.app.id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}
+
+# Outgoing traffic: the load balancer talks to the app; the app also needs ECR, logs and secrets.
+resource "aws_vpc_security_group_egress_rule" "all_out" {
+  for_each          = { alb = aws_security_group.alb.id, app = aws_security_group.app.id }
+  security_group_id = each.value
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+```
+
+**2. The server.** `environments/staging/database.tf` creates nothing. It only finds dev's server:
+
+```hcl
+# Staging has no database server of its own. It uses dev's server, with its own database and its own user.
+# The Free plan refused a third server, so dev and staging share one, and prod has a separate one.
+data "aws_db_instance" "dev" {
+  db_instance_identifier = "ecommerce-dev"
+}
+
+data "aws_security_group" "dev_db" {
+  name   = "ecommerce-dev-db"
+  vpc_id = data.aws_vpc.dev.id
+}
+
+# The admin connection of dev's server. Only the create-db container uses it, to create ecommercedb_staging.
+data "aws_secretsmanager_secret" "dev_admin_connection" {
+  name = "ecommerce-dev/ConnectionStrings__DefaultConnection"
+}
+```
+
+**3. The database and its user.** On Azure, Terraform made each database on the shared server, because your PC and the agent
+could reach it. Here only containers inside the network can reach it. So before the API starts, two small containers run
+one after the other:
+
+| Container | What it does | Signs in as |
+|---|---|---|
+| `create-db` | Creates `ecommercedb_staging` and the user `ecommerce_staging`, if they do not exist | dev's `postgres` admin |
+| `migrate` | Creates or updates the tables | `ecommerce_staging` |
+| the API | Runs the app | `ecommerce_staging` |
+
+`ecommerce_staging` cannot read dev's tables. The API container never gets the admin password. In a company, you would
+use a separate admin secret for this, and not dev's.
+
+**4. The other files.** `environments/staging/secrets.tf`:
+
+```hcl
+locals {
+  secrets = {
+    "ConnectionStrings__DefaultConnection" = "Host=${data.aws_db_instance.dev.address};Database=ecommercedb_staging;Username=ecommerce_staging;Password=${var.postgres_admin_password};SSL Mode=Require;"
+    "Jwt__Key"                             = var.jwt_key
+  }
+}
+
+resource "aws_secretsmanager_secret" "app" {
+  for_each                = toset(["ConnectionStrings__DefaultConnection", "Jwt__Key"])
+  name                    = "ecommerce-staging/${each.key}"
+  recovery_window_in_days = 0 # delete at once, so the next apply can use the same name
+}
+
+resource "aws_secretsmanager_secret_version" "app" {
+  for_each      = aws_secretsmanager_secret.app
+  secret_id     = each.value.id
+  secret_string = local.secrets[each.key]
+}
+```
+
+In `app.tf`, use `data.aws_vpc.dev.id` and `data.aws_subnets.dev.ids` instead of `module.network...`, and give the API
+module these lines:
+
+```hcl
+  create_database             = true
+  admin_connection_secret_arn = data.aws_secretsmanager_secret.dev_admin_connection.arn
+  run_migrations              = true
+```
+
+In `iam.tf`, the execution role must also be allowed to read dev's connection:
+
+```hcl
+    resources = concat([for s in aws_secretsmanager_secret.app : s.arn], [data.aws_secretsmanager_secret.dev_admin_connection.arn])
+```
+
+*Same network range in dev and prod (`10.0.0.0/16`):* that is fine, because the two networks are not connected. Companies
+that connect their networks give each one a different range.
 *Smaller than Azure on purpose:* prod had 2 copies with 1 CPU on Azure. Here it has 1 copy with 0.5 vCPU, to save credits
 and stay under the account limit (normally 6 Fargate vCPUs, and a new account can have less).
 

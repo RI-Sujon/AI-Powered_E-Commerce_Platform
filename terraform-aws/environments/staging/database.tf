@@ -1,25 +1,15 @@
-resource "aws_db_subnet_group" "this" {
-  name       = "ecommerce-staging"
-  subnet_ids = module.network.subnet_ids
+# Staging has no database server of its own. It uses dev's server, with its own database and its own user.
+# The Free plan refused a third server, so dev and staging share one, and prod has a separate one.
+data "aws_db_instance" "dev" {
+  db_instance_identifier = "ecommerce-dev"
 }
 
-resource "aws_db_instance" "postgres" {
-  identifier             = "ecommerce-staging"
-  engine                 = "postgres"
-  engine_version         = "16"
-  instance_class         = "db.t3.micro"
-  allocated_storage      = 20
-  storage_type           = "gp3"
-  storage_encrypted      = true
-  db_name                = "ecommercedb_staging"
-  username               = "postgres"
-  password               = var.postgres_admin_password
-  db_subnet_group_name   = aws_db_subnet_group.this.name
-  vpc_security_group_ids = [aws_security_group.db.id]
-  publicly_accessible    = false
+data "aws_security_group" "dev_db" {
+  name   = "ecommerce-dev-db"
+  vpc_id = data.aws_vpc.dev.id
+}
 
-  # Learning settings: they make destroy quick and complete. Never use them in production.
-  backup_retention_period = 0
-  skip_final_snapshot     = true
-  apply_immediately       = true
+# The admin connection of dev's server. Only the create-db container uses it, to create ecommercedb_staging.
+data "aws_secretsmanager_secret" "dev_admin_connection" {
+  name = "ecommerce-dev/ConnectionStrings__DefaultConnection"
 }

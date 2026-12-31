@@ -1,6 +1,6 @@
 locals {
   secrets = {
-    "ConnectionStrings__DefaultConnection" = "Host=${aws_db_instance.postgres.address};Database=${aws_db_instance.postgres.db_name};Username=postgres;Password=${var.postgres_admin_password};SSL Mode=Require;"
+    "ConnectionStrings__DefaultConnection" = "Host=${data.aws_db_instance.dev.address};Database=ecommercedb_staging;Username=ecommerce_staging;Password=${var.postgres_admin_password};SSL Mode=Require;"
     "Jwt__Key"                             = var.jwt_key
   }
 }

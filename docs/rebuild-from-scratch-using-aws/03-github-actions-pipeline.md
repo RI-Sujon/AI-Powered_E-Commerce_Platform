@@ -6,7 +6,7 @@
 
 ```text
 push to aws-applied ──> validate                              (never touches AWS, $0)
-push to aws-deploy  ──> validate ──> build + push ──> dev ──> staging ──> YOU APPROVE ──> prod
+push to aws-deploy  ──> validate ──> build + push ──> dev ──> staging ──> YOU: test, approve ──> prod
 ```
 
 | Azure DevOps | GitHub Actions |
@@ -144,7 +144,7 @@ On GitHub: **Settings → Secrets and variables → Actions → New repository s
 | `AWS_DEPLOY_ROLE_ARN` | the output from 3.3 | (service connection) |
 | `POSTGRES_ADMIN_PASSWORD` | dev: the same password you use on your PC | `postgresAdminPassword` |
 | `JWT_KEY_DEV` | dev: the same key you use on your PC | `jwtKeyDev` |
-| `POSTGRES_ADMIN_PASSWORD_STAGING` | a new password: 16 or more letters and digits | (Azure had one shared server) |
+| `POSTGRES_ADMIN_PASSWORD_STAGING` | a new password: 16 or more letters and digits. It is for staging's own user on dev's server | (Azure had one shared server) |
 | `JWT_KEY_STAGING` | a new random text, 32 or more characters | `jwtKeyStaging` |
 | `POSTGRES_ADMIN_PASSWORD_PROD` | another new password | (Azure had one shared server) |
 | `JWT_KEY_PROD` | another new random text | `jwtKeyProd` |
@@ -408,6 +408,9 @@ RUN ConnectionStrings__DefaultConnection="Host=build-only" \
     --output /app/publish/efbundle
 ```
 
+In staging, one more container, `create-db`, runs before `migrate`. It creates the database on dev's server (phase 2,
+section 2.6).
+
 With `run_migrations = true`, the ECS task starts `migrate` first. The API starts only if `migrate` succeeds. If it fails,
 the new version never starts, and an older version keeps running. Read its log in the same place as the API log.
 
@@ -418,10 +421,16 @@ git push github aws-applied                 # validate only
 git push github aws-applied:aws-deploy      # build, dev, staging, approval, prod. This starts paid resources
 ```
 
-**What you will see:** `deploy_dev` updates dev. `deploy_staging` creates a full staging environment (38 resources), which
-takes a while because of the database. Then the run waits. Open the staging address from the **Smoke test** log and
-try the site. If it is good, click **Review deployments**, tick `production`, then **Approve and deploy**. Prod is created
-in the same way (38 resources). If staging is not good, click **Reject** and prod is not touched.
+**What you will see:**
+
+1. `deploy_dev` updates dev, or creates it (38 resources).
+2. `deploy_staging` creates staging (28 resources). It is quicker than dev, because it uses dev's network and database server.
+3. The run waits for you at `approve_prod`. Open the staging address from the **Smoke test** log and try the site. Staging
+   has its own empty database, so there are no products until you add some.
+4. If staging is good, click **Review deployments**, tick `production`, then **Approve and deploy**. Prod is created with
+   its own network and database server (38 resources). If staging is not good, click **Reject**, and prod is not touched.
+
+All three can run at the same time.
 
 **The branch decides what happens.** A run on `aws-applied` always skips `build` and `deploy_dev`, and running it again
 does not change that. Only a run on `aws-deploy` deploys.
@@ -453,22 +462,35 @@ On a PC where GitHub is named `origin`, write `origin` instead of `github`.
 | There is no **Run workflow** button | It needs `workflow_dispatch` in the file, and the file on the default branch (`main`). We do not use it |
 | `AccessDenied` on `iam:...` | Run `terraform apply` in `shared`. The role must allow `ecommerce-dev-*`, `ecommerce-staging-*` and `ecommerce-prod-*` |
 | `validate` says a secret is missing | Add it in 3.4 with exactly that name |
-| Staging or prod waits a long time on `ecommerce-api-...` | Read the `migrate` log: `aws logs tail /ecs/ecommerce-api-staging --since 20m` |
+| Staging or prod waits a long time on `ecommerce-api-...` | Read the `create-db` and `migrate` logs: `aws logs tail /ecs/ecommerce-api-staging --since 20m` |
+| `deploy_staging` says `no matching EC2 VPC found`, or cannot find the database `ecommerce-dev` | Dev does not exist. Staging needs dev's network and server, so deploy dev first |
+| `InstanceQuotaExceeded: You reached the maximum number of instances available with free plan accounts` | Two database servers already exist, so AWS refuses a third. See below |
 | Prod started without asking | The `production` environment had no required reviewer (3.6) |
 | `Error acquiring the state lock` | Another apply is running, or one died: `terraform force-unlock <id>` |
 | Terraform wants to change the database password | The GitHub secret and the one on your PC are different |
 
+**About `InstanceQuotaExceeded`:** this happened to us in `deploy_prod` on 2026-12-31. At that time dev, staging and prod
+each had their own database server, and the Free plan allowed only two. That is why dev and staging now share one. If you
+see it again:
+
+1. Run `aws rds describe-db-instances --query "DBInstances[].DBInstanceIdentifier"`. Only `ecommerce-dev` and
+   `ecommerce-prod` should be there. Remove any other one with the Terraform folder that created it.
+2. In the same run on GitHub, click **Re-run jobs → Re-run failed jobs**. Terraform continues from what it already created.
+
+Do not click "upgrade your account plan", which the message suggests. Upgrading ends the Free plan. Also do not leave a
+failed run as it is: the load balancer and web app may already exist, and they cost money.
+
 ## 3.8 Before you stop, and done when
 
 - A push to `aws-deploy` finished green in dev, staging and prod, and the pipeline waited for your approval.
-- All three sites run the same image tag.
+- Prod ran the same image tag that you tested in staging.
 - `aws ecr list-images --repository-name ecommerceapp-api` shows an image with the commit id.
 - No AWS access key exists in GitHub.
 
-**Destroy all three.** Together they cost about $0.38 an hour. The commands are in
+**Destroy everything: prod, then staging, then dev.** Together they cost about $0.35 an hour. The commands are in
 [05-teardown.md](05-teardown.md), section 5.1. They work from your PC, because the state is in S3.
 
-After that, **every new push to `aws-deploy` creates dev and staging again**, and they cost money until you destroy them.
+After that, **every new push to `aws-deploy` creates dev and staging again** (and prod, if you approve), and they cost money until you destroy them.
 
 A manual `terraform apply` uses `image_tag = "1"`, so it puts the first image back. To keep the pipeline's image,
 add `-var image_tag=<commit id>`. Azure had the same trap.
@@ -478,5 +500,7 @@ Next: [04-kubernetes-local-and-eks.md](04-kubernetes-local-and-eks.md).
 ## My notes
 
 - 2026-12-30: the first deployment from `aws-deploy` was successful.
+- 2026-12-31: staging worked and the approval worked. Prod stopped at the Free plan database limit, so dev and staging
+  now share one database server.
 
 <!-- Errors and fixes, in your own words. -->

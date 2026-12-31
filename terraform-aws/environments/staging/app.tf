@@ -13,7 +13,7 @@ resource "aws_ecs_cluster" "this" {
 resource "aws_lb" "this" {
   name               = "ecommerce-staging"
   load_balancer_type = "application"
-  subnets            = module.network.subnet_ids
+  subnets            = data.aws_subnets.dev.ids
   security_groups    = [aws_security_group.alb.id]
 }
 
@@ -38,8 +38,8 @@ module "api" {
   region             = data.aws_region.current.region
   cluster_id         = aws_ecs_cluster.this.id
   image              = "${data.aws_ecr_repository.app["ecommerceapp-api"].repository_url}:${var.image_tag}"
-  vpc_id             = module.network.vpc_id
-  subnet_ids         = module.network.subnet_ids
+  vpc_id             = data.aws_vpc.dev.id
+  subnet_ids         = data.aws_subnets.dev.ids
   security_group_id  = aws_security_group.app.id
   listener_arn       = aws_lb_listener.http.arn
   path_patterns      = ["/api/*", "/ai/*"]
@@ -47,8 +47,10 @@ module "api" {
   execution_role_arn = aws_iam_role.execution.arn
   task_role_arn      = aws_iam_role.api_task.arn
 
-  # The API updates the database by itself only in Development, so a migration step does it here.
-  run_migrations = true
+  # Before the API starts: create ecommercedb_staging on dev's server (only the first time), then update its tables.
+  create_database             = true
+  admin_connection_secret_arn = data.aws_secretsmanager_secret.dev_admin_connection.arn
+  run_migrations              = true
 
   env_vars = {
     ASPNETCORE_ENVIRONMENT = "Staging"
@@ -68,8 +70,8 @@ module "web" {
   region             = data.aws_region.current.region
   cluster_id         = aws_ecs_cluster.this.id
   image              = "${data.aws_ecr_repository.app["ecommerceapp-web"].repository_url}:${var.image_tag}"
-  vpc_id             = module.network.vpc_id
-  subnet_ids         = module.network.subnet_ids
+  vpc_id             = data.aws_vpc.dev.id
+  subnet_ids         = data.aws_subnets.dev.ids
   security_group_id  = aws_security_group.app.id
   listener_arn       = aws_lb_listener.http.arn
   path_patterns      = ["/*"]

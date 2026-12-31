@@ -13,7 +13,21 @@ locals {
     "awslogs-stream-prefix" = "app"
   }
 
-  # Runs first, updates the database, and stops. If it fails, the app does not start and the old version stays.
+  # Only for an app that shares a database server: creates the app's own database and user on it, and stops.
+  # It is the only container that gets the admin connection.
+  create_db_container = {
+    name             = "create-db"
+    image            = "public.ecr.aws/docker/library/postgres:16-alpine" # has psql, the PostgreSQL command line
+    essential        = false
+    entryPoint       = ["/bin/sh", "-c"]
+    command          = [replace(file("${path.module}/create-db.sh"), "\r", "")]
+    secrets          = concat(local.secrets, [{ name = "ADMIN_CONNECTION", valueFrom = coalesce(var.admin_connection_secret_arn, "unused") }])
+    logConfiguration = { logDriver = "awslogs", options = local.log_options }
+  }
+
+  wait_for_create_db = { dependsOn = [{ containerName = "create-db", condition = "SUCCESS" }] }
+
+  # Runs before the app, updates the database, and stops. If it fails, the app does not start and the old version stays.
   migrate_container = {
     name             = "migrate"
     image            = var.image
@@ -38,7 +52,8 @@ resource "aws_ecs_task_definition" "this" {
   task_role_arn            = var.task_role_arn
 
   container_definitions = jsonencode(concat(
-    [for c in [local.migrate_container] : c if var.run_migrations],
+    [for c in [local.create_db_container] : c if var.create_database],
+    [for c in [local.migrate_container] : merge(c, { for k, v in local.wait_for_create_db : k => v if var.create_database }) if var.run_migrations],
     [merge(
       {
         name             = var.name
