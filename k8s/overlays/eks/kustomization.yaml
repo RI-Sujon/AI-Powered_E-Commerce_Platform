@@ -1,0 +1,34 @@
+# Same idea as overlays/aks: reuse base, change only what this cluster needs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - storageclass.yaml
+
+namespace: ecommerce-eks
+
+# ACCOUNT_ID is replaced by the apply command, so your account number stays out of git.
+images:
+  - name: ecommerce-api
+    newName: ACCOUNT_ID.dkr.ecr.ap-south-1.amazonaws.com/ecommerceapp-api
+    newTag: "1"
+  - name: ecommerce-web
+    newName: ACCOUNT_ID.dkr.ecr.ap-south-1.amazonaws.com/ecommerceapp-web
+    newTag: "1"
+
+# base says "nginx". On EKS the AWS Load Balancer Controller turns the Ingress into a real ALB.
+patches:
+  - target:
+      kind: Ingress
+      name: ecommerce-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingressClassName
+        value: alb
+      - op: add
+        path: /metadata/annotations
+        value:
+          alb.ingress.kubernetes.io/scheme: internet-facing
+          alb.ingress.kubernetes.io/target-type: ip
+          alb.ingress.kubernetes.io/healthcheck-path: /health

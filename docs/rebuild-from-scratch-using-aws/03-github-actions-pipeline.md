@@ -502,5 +502,6 @@ Next: [04-kubernetes-local-and-eks.md](04-kubernetes-local-and-eks.md).
 - 2026-12-30: the first deployment from `aws-deploy` was successful.
 - 2026-12-31: staging worked and the approval worked. Prod stopped at the Free plan database limit, so dev and staging
   now share one database server.
+- 2026-12-31: **phase 3 done.** With the shared server, the pipeline was successful.
 
 <!-- Errors and fixes, in your own words. -->

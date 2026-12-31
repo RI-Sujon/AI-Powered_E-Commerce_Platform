@@ -84,7 +84,6 @@ Before you leave a PC: destroy what costs money, then commit and push. When you 
 ## Honest warnings
 
 - The Terraform here passed `terraform validate` and an offline plan with Terraform 1.15.8 and AWS provider
-  6.75.0 on 2026-12-30. The Kubernetes overlay was rendered with `kubectl kustomize`. **Phases 1 and 2, and the
-  dev and staging parts of phase 3, have also worked on real AWS.** Prod stopped at a Free plan limit, so dev and
-  staging now share one database server. That new staging was tested offline only. Phase 4 has not run yet, so expect to fix something, and write down what you changed.
+  6.75.0 on 2026-12-30. The Kubernetes overlay was rendered with `kubectl kustomize`. **Phases 1, 2 and 3 have
+  also worked on real AWS.** Phase 4 has not run on AWS yet, so expect to fix something, and write down what you changed.
 - Left running, these resources use up your credits. Read phase 0 first.

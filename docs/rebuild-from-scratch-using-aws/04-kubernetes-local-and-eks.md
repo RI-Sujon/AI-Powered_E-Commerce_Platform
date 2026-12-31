@@ -33,9 +33,36 @@ fine on your own PC. Do not use it on EKS.
 
 Before you start:
 
-1. `dev` is destroyed. Run the check in [05-teardown.md](05-teardown.md).
+1. `prod`, `staging` and `dev` are destroyed. Run the check in [05-teardown.md](05-teardown.md).
 2. `shared` still exists, and both images with tag `1` are in ECR.
-3. Set a stopwatch. Destroy is always the last step.
+3. `kubectl version --client` and `helm version` work. If not: `winget install Kubernetes.kubectl` and
+   `winget install Helm.Helm`, then open a new PowerShell window. Helm is only for B.5.
+4. These free checks are good. They create nothing:
+
+```powershell
+$env:AWS_PROFILE = 'learn'      # in every new PowerShell window
+aws ecr describe-images --repository-name ecommerceapp-api --image-ids imageTag=1 --query "imageDetails[].imageTags"
+aws ecr describe-images --repository-name ecommerceapp-web --image-ids imageTag=1 --query "imageDetails[].imageTags"
+aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true --query "InstanceTypes[].InstanceType"
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query "Quota.Value"
+aws eks describe-addon-versions --kubernetes-version 1.36 --query "addons[?addonName=='metrics-server' || addonName=='aws-ebs-csi-driver' || addonName=='eks-pod-identity-agent'].addonName"
+```
+
+| Check | Good answer | If not |
+|---|---|---|
+| The two image checks | A list with `1` in it | `ImageNotFoundException`: write another tag from `aws ecr list-images` as `newTag` in B.3 |
+| Instance types | The list has `m7i-flex.large` | Stop. The Free plan refuses other types |
+| Quota | `2.0` or more. It counts vCPUs, and our node has 2 | Ask for an increase in the console, under **Service Quotas** |
+| Add-ons | All three names | Stop, and check the Kubernetes version |
+
+5. Set a stopwatch. Destroy is always the last step.
+
+*Kubernetes version:* we use 1.36. EKS also has 1.37 now, but 1.36 has
+[standard support until August 2027](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html), so it costs
+the normal price.
+
+**Git:** commit phase 4 on `aws-applied`, and do **not** push it to `aws-deploy`. That push would create dev and staging
+again and cost money. The pipeline does not deploy EKS. You do that from your PC.
 
 ### B.1 Provision
 
@@ -227,7 +254,7 @@ terraform apply        # slow, like AKS. The clock is running from here
 ### B.2 Connect
 
 ```powershell
-aws eks update-kubeconfig --name eks-ecommerce-learning --alias eks-learning
+aws eks update-kubeconfig --name eks-ecommerce-learning --alias eks-learning --profile learn
 kubectl config current-context        # must be eks-learning, not another cluster
 kubectl get nodes                     # 1 node, Ready
 kubectl top nodes                     # works because of the metrics-server add-on
@@ -315,8 +342,9 @@ then the StorageClass and the EBS CSI add-on.
   still there. The disk is a real EBS volume: `kubectl get pv`.
 - **Probes (K3):** `kubectl describe pod -l app=ecommerce-api -n ecommerce-eks`.
 - **HPA (K6):** in a second window run
-  `kubectl exec -n ecommerce-eks deploy/ecommerce-api -- sh -c "while :; do :; done"`, and watch
-  `kubectl get hpa -n ecommerce-eks -w`. Press `Ctrl+C` in the second window to stop the load.
+  `kubectl exec -it -n ecommerce-eks deploy/ecommerce-api -- sh -c "while :; do :; done"`, and watch
+  `kubectl get hpa -n ecommerce-eks -w`. Press `Ctrl+C` in the second window to stop the load. Without `-it`, the load
+  keeps running after `Ctrl+C`. If that happens: `kubectl rollout restart deploy/ecommerce-api -n ecommerce-eks`.
 
 ### B.5 Optional: a real public address
 
